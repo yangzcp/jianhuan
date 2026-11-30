@@ -192,6 +192,26 @@ STDMETHODIMP JianhuanTextService::Activate(ITfThreadMgr* thread_mgr, TfClientId 
   jianhuan::Engine::instance().set_option(session_, "ascii_mode", settings.ascii_mode);
   jianhuan::Engine::instance().set_option(session_, "full_shape", settings.full_shape);
   jianhuan::Engine::instance().set_option(session_, "ascii_punct", settings.ascii_punct);
+  if (!shift_timer_hwnd_) {
+    WNDCLASSW twc = {};
+    twc.lpfnWndProc = ShiftTimerProc;
+    twc.hInstance = GetModuleHandleW(nullptr);
+    twc.lpszClassName = L"JianhuanShiftTimer";
+    RegisterClassW(&twc);
+    shift_timer_hwnd_ = CreateWindowExW(0, twc.lpszClassName, L"", 0, 0, 0, 0, 0,
+                                        HWND_MESSAGE, nullptr, twc.hInstance, this);
+  }
+  toggle_msg_ = RegisterWindowMessageW(L"JianhuanToggleAscii");
+  if (!toggle_hwnd_) {
+    WNDCLASSW gwc = {};
+    gwc.lpfnWndProc = ToggleWndProc;
+    gwc.hInstance = GetModuleHandleW(nullptr);
+    gwc.lpszClassName = L"JianhuanToggleWnd";
+    RegisterClassW(&gwc);
+    toggle_hwnd_ = CreateWindowExW(0, gwc.lpszClassName, L"", WS_POPUP, 0, 0, 0, 0,
+                                   nullptr, nullptr, gwc.hInstance, this);
+  }
+  SyncInputIndicator();
   g_current_session = session_;
   TsfLog(L"Activate session=" + std::to_wstring(session_) + L" schema=" +
          std::wstring(settings.schema_id.begin(), settings.schema_id.end()));
@@ -215,6 +235,15 @@ STDMETHODIMP JianhuanTextService::Activate(ITfThreadMgr* thread_mgr, TfClientId 
 
 STDMETHODIMP JianhuanTextService::Deactivate() {
   TsfLog(L"Deactivate");
+  if (shift_timer_hwnd_) {
+    KillTimer(shift_timer_hwnd_, 1);
+    DestroyWindow(shift_timer_hwnd_);
+    shift_timer_hwnd_ = nullptr;
+  }
+  if (toggle_hwnd_) {
+    DestroyWindow(toggle_hwnd_);
+    toggle_hwnd_ = nullptr;
+  }
   if (thread_mgr_) {
     ITfKeystrokeMgr* keystroke = nullptr;
     if (SUCCEEDED(thread_mgr_->QueryInterface(IID_ITfKeystrokeMgr, reinterpret_cast<void**>(&keystroke)))) {
@@ -320,6 +349,7 @@ STDMETHODIMP JianhuanTextService::OnTestKeyDown(ITfContext* context, WPARAM wpar
   if (IsShiftVk(wparam)) {
     shift_down_ = true;
     shift_tap_ = true;
+    if (shift_timer_hwnd_) SetTimer(shift_timer_hwnd_, 1, 120, nullptr);
   } else if (shift_down_) {
     // Some apps (Chromium/Electron) never deliver Shift keyup to the TSF sink.
     // Detect a lone tap here: Shift already released and no other key pressed
@@ -343,6 +373,7 @@ STDMETHODIMP JianhuanTextService::OnTestKeyDown(ITfContext* context, WPARAM wpar
       engine.set_option(session_, "ascii_mode", prev_ascii_mode_);
       engine.set_option(session_, "ascii_punct", prev_ascii_punct_);
     }
+    SyncInputIndicator();
   }
   if (password_field_) {
     *eaten = FALSE;
@@ -425,18 +456,101 @@ STDMETHODIMP JianhuanTextService::OnKeyUp(ITfContext*, WPARAM wparam, LPARAM, BO
 }
 
 void JianhuanTextService::ToggleOnShiftTap() {
-  if (shift_tap_ && session_ != 0 && !password_field_ &&
-      !jianhuan::Engine::instance().is_composing(session_)) {
-    auto& engine = jianhuan::Engine::instance();
-    const bool value = !engine.get_option(session_, "ascii_mode");
-    engine.set_option(session_, "ascii_mode", value);
-    jianhuan::Settings settings;
-    jianhuan::load_settings(engine.user_data_dir(), settings);
-    settings.ascii_mode = value;
-    jianhuan::save_settings(engine.user_data_dir(), settings);
-  }
+  if (shift_tap_) DebouncedToggle();
   shift_down_ = false;
   shift_tap_ = false;
+  if (shift_timer_hwnd_) KillTimer(shift_timer_hwnd_, 1);
+}
+
+void JianhuanTextService::DebouncedToggle() {
+  if (session_ == 0 || password_field_) return;
+  if (jianhuan::Engine::instance().is_composing(session_)) return;
+  const ULONGLONG now = GetTickCount64();
+  if (now - last_toggle_tick_ < 300) return;
+  last_toggle_tick_ = now;
+  auto& engine = jianhuan::Engine::instance();
+  const bool value = !engine.get_option(session_, "ascii_mode");
+  engine.set_option(session_, "ascii_mode", value);
+  jianhuan::Settings settings;
+  jianhuan::load_settings(engine.user_data_dir(), settings);
+  settings.ascii_mode = value;
+  jianhuan::save_settings(engine.user_data_dir(), settings);
+  RefreshLangBarText();
+  SyncInputIndicator();
+}
+
+void JianhuanTextService::RefreshLangBarText() {
+  if (!thread_mgr_ || !langbar_item_) return;
+  ITfLangBarItemMgr* mgr = nullptr;
+  if (SUCCEEDED(thread_mgr_->QueryInterface(IID_ITfLangBarItemMgr, reinterpret_cast<void**>(&mgr))) && mgr) {
+    mgr->RemoveItem(langbar_item_);
+    mgr->AddItem(langbar_item_);
+    mgr->Release();
+  }
+}
+
+void JianhuanTextService::SyncInputIndicator() {
+  if (!thread_mgr_ || session_ == 0) return;
+  ITfCompartmentMgr* mgr = nullptr;
+  if (FAILED(thread_mgr_->QueryInterface(IID_ITfCompartmentMgr, reinterpret_cast<void**>(&mgr))) || !mgr) {
+    return;
+  }
+  ITfCompartment* comp = nullptr;
+  if (SUCCEEDED(mgr->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, &comp)) && comp) {
+    VARIANT v = {};
+    v.vt = VT_I4;
+    v.lVal = AsciiMode() ? 0 : 1;
+    comp->SetValue(client_id_, &v);
+    comp->Release();
+  }
+  mgr->Release();
+}
+
+void JianhuanTextService::OnExternalToggle() {
+  const HWND fg = GetForegroundWindow();
+  if (!fg) return;
+  if (GetWindowThreadProcessId(fg, nullptr) != GetCurrentThreadId()) return;
+  DebouncedToggle();
+}
+
+LRESULT CALLBACK JianhuanTextService::ToggleWndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+  if (message == WM_NCCREATE) {
+    const auto* cs = reinterpret_cast<CREATESTRUCTW*>(lparam);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+  }
+  auto* self = reinterpret_cast<JianhuanTextService*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (self && self->toggle_msg_ && message == self->toggle_msg_) {
+    self->OnExternalToggle();
+    return 0;
+  }
+  return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+void JianhuanTextService::OnShiftTimer() {
+  if (!shift_tap_) {
+    if (shift_timer_hwnd_) KillTimer(shift_timer_hwnd_, 1);
+    return;
+  }
+  // Shift released with no intervening key => lone tap; toggle now without
+  // waiting for the next keystroke (works even in apps that drop Shift keyup).
+  if (!(GetAsyncKeyState(VK_SHIFT) & 0x8000)) {
+    ToggleOnShiftTap();
+  }
+}
+
+LRESULT CALLBACK JianhuanTextService::ShiftTimerProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+  if (message == WM_NCCREATE) {
+    const auto* cs = reinterpret_cast<CREATESTRUCTW*>(lparam);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+  }
+  if (message == WM_TIMER) {
+    auto* self = reinterpret_cast<JianhuanTextService*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self) self->OnShiftTimer();
+    return 0;
+  }
+  return DefWindowProcW(hwnd, message, wparam, lparam);
 }
 
 STDMETHODIMP JianhuanTextService::OnPreservedKey(ITfContext*, REFGUID, BOOL* eaten) {
@@ -588,20 +702,7 @@ HRESULT JianhuanTextService::UpdateComposition(TfEditCookie cookie, ITfContext* 
   last_rect_ = rect;
   have_last_rect_ = true;
 
-  // Drive the system taskbar 中/英 indicator via the openclose compartment.
-  ITfCompartmentMgr* cm = nullptr;
-  if (SUCCEEDED(context->QueryInterface(IID_ITfCompartmentMgr, reinterpret_cast<void**>(&cm))) && cm) {
-    ITfCompartment* comp = nullptr;
-    if (SUCCEEDED(cm->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, &comp)) && comp) {
-      VARIANT v = {};
-      v.vt = VT_I4;
-      v.lVal = AsciiMode() ? 0 : 1;
-      comp->SetValue(cookie, &v);
-      comp->Release();
-    }
-    cm->Release();
-  }
-
+  SyncInputIndicator();
   ShowCandidates(engine_context, rect.left, rect.bottom);
   TsfLog(L"Show candidates=" + std::to_wstring(engine_context.candidates.size()) + L" preedit_len=" +
          std::to_wstring(engine_context.preedit.size()));

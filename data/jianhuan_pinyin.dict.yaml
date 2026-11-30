@@ -6,6 +6,7 @@ version: "0.1"
 sort: by_weight
 import_tables:
   - pinyin_simp
+  - jianhuan_fullchar
   - jianhuan_phrases
   - jianhuan_poetry
   - jianhuan_emoji

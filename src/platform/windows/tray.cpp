@@ -75,6 +75,35 @@ void ShowMenu(HWND hwnd) {
   jianhuan::save_settings(UserDir(), settings);
 }
 
+HHOOK g_hook = nullptr;
+UINT g_toggle_msg = 0;
+bool g_shift_down = false;
+bool g_shift_tap = false;
+
+LRESULT CALLBACK KeyboardHook(int code, WPARAM wparam, LPARAM lparam) {
+  if (code == HC_ACTION) {
+    const auto* k = reinterpret_cast<KBDLLHOOKSTRUCT*>(lparam);
+    const bool down = !(k->flags & LLKHF_UP);
+    const bool shift = (k->vkCode == VK_SHIFT || k->vkCode == VK_LSHIFT || k->vkCode == VK_RSHIFT);
+    if (down) {
+      if (shift) {
+        g_shift_down = true;
+        g_shift_tap = true;
+      } else if (g_shift_down) {
+        g_shift_tap = false;
+      }
+    } else if (shift) {
+      // Lone Shift tap: notify the foreground app's TSF instance to toggle.
+      if (g_shift_tap && g_toggle_msg) {
+        PostMessageW(HWND_BROADCAST, g_toggle_msg, 0, 0);
+      }
+      g_shift_down = false;
+      g_shift_tap = false;
+    }
+  }
+  return CallNextHookEx(g_hook, code, wparam, lparam);
+}
+
 void RefreshTip(HWND hwnd) {
   jianhuan::Settings settings;
   jianhuan::load_settings(UserDir(), settings);
@@ -83,7 +112,7 @@ void RefreshTip(HWND hwnd) {
   nid.hWnd = hwnd;
   nid.uID = 1;
   nid.uFlags = NIF_TIP;
-  wcscpy_s(nid.szTip, settings.ascii_mode ? L"简焕 · 英" : L"简焕 · 中");
+  wcscpy_s(nid.szTip, settings.ascii_mode ? L"简焕英" : L"简焕中");
   Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
@@ -108,6 +137,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) 
     nid.hWnd = hwnd;
     nid.uID = 1;
     Shell_NotifyIconW(NIM_DELETE, &nid);
+    if (g_hook) {
+      UnhookWindowsHookEx(g_hook);
+      g_hook = nullptr;
+    }
     PostQuitMessage(0);
     return 0;
   }
@@ -140,6 +173,8 @@ int wmain() {
   Shell_NotifyIconW(NIM_ADD, &nid);
   RefreshTip(hwnd);
   SetTimer(hwnd, 1, 1000, nullptr);
+  g_toggle_msg = RegisterWindowMessageW(L"JianhuanToggleAscii");
+  g_hook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardHook, GetModuleHandleW(nullptr), 0);
 
   MSG msg = {};
   while (GetMessageW(&msg, nullptr, 0, 0)) {

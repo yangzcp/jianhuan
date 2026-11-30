@@ -41,6 +41,13 @@ class JianhuanTextService : public ITfTextInputProcessor,
   void ShowCandidates(const jianhuan::Context& c, int x, int y);
   HRESULT CommitAndFinish(TfEditCookie cookie, ITfContext* context, const std::string& text, bool clear);
   void ToggleOnShiftTap();
+  void OnShiftTimer();
+  void OnExternalToggle();
+  void DebouncedToggle();
+  void RefreshLangBarText();
+  void SyncInputIndicator();
+  static LRESULT CALLBACK ShiftTimerProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
+  static LRESULT CALLBACK ToggleWndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
   bool ShouldEatKey(WPARAM wparam) const;
   bool AsciiMode() const;
   bool IsPasswordField(ITfContext* context);
@@ -60,6 +67,10 @@ class JianhuanTextService : public ITfTextInputProcessor,
   bool prev_ascii_mode_ = false;
   bool shift_down_ = false;
   bool shift_tap_ = false;
+  HWND shift_timer_hwnd_ = nullptr;
+  HWND toggle_hwnd_ = nullptr;
+  UINT toggle_msg_ = 0;
+  ULONGLONG last_toggle_tick_ = 0;
   IUIAutomation* uia_ = nullptr;
   HWND password_probe_hwnd_ = nullptr;
   bool password_probe_result_ = false;

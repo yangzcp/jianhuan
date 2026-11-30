@@ -367,6 +367,10 @@
 怎么看	zenmek
 怎么看	zenmekan
 怎么	zenme
+闭源	biyuan
+你说	nishuo
+他说	tashuo
+她说	tashuo
 床前明月光	cqmyg
 床前明月光	chuangqmyg
 床前明月光	chuangqianmyg
@@ -2381,8 +2385,6 @@
 她是	tashi
 它是	tashi
 他是	tashi
-她说	tashuo
-他说	tashuo
 他人	taren
 他在	tazai
 他又	tayou
@@ -2822,7 +2824,6 @@
 你想	nixiang
 你真	nizhen
 你是	nishi
-你说	nishuo
 你在	nizai
 你要	niyao
 你有	niyou

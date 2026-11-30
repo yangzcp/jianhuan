@@ -1,6 +1,7 @@
 #include "langbar.h"
 
 #include <shellapi.h>
+#include <gdiplus.h>
 #include <filesystem>
 #include "guids.h"
 #include "jianhuan/engine.h"
@@ -20,7 +21,34 @@ constexpr UINT kCmdAscii = 7;
 }  // namespace
 
 JianhuanLangBarItem::JianhuanLangBarItem() = default;
-JianhuanLangBarItem::~JianhuanLangBarItem() = default;
+JianhuanLangBarItem::~JianhuanLangBarItem() {
+  if (zh_icon_) DestroyIcon(zh_icon_);
+  if (en_icon_) DestroyIcon(en_icon_);
+}
+
+HICON JianhuanLangBarItem::ModeIcon(bool ascii) {
+  HICON& cached = ascii ? en_icon_ : zh_icon_;
+  if (cached) return cached;
+  static ULONG_PTR gdi_token = 0;
+  if (!gdi_token) {
+    Gdiplus::GdiplusStartupInput input;
+    Gdiplus::GdiplusStartup(&gdi_token, &input, nullptr);
+  }
+  const int size = 32;
+  Gdiplus::Bitmap bmp(size, size, PixelFormat32bppARGB);
+  Gdiplus::Graphics g(&bmp);
+  g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+  g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+  g.Clear(Gdiplus::Color(0, 0, 0, 0));
+  Gdiplus::Font font(L"Microsoft YaHei UI", 24, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+  Gdiplus::SolidBrush brush(Gdiplus::Color(45, 160, 60));
+  const wchar_t* text = ascii ? L"英" : L"中";
+  Gdiplus::RectF bounds;
+  g.MeasureString(text, 1, &font, Gdiplus::PointF(0, 0), &bounds);
+  g.DrawString(text, 1, &font, Gdiplus::PointF((size - bounds.Width) / 2, (size - bounds.Height) / 2), &brush);
+  bmp.GetHICON(&cached);
+  return cached;
+}
 
 STDMETHODIMP JianhuanLangBarItem::QueryInterface(REFIID riid, void** object) {
   if (!object) return E_POINTER;
@@ -47,7 +75,7 @@ STDMETHODIMP JianhuanLangBarItem::GetInfo(TF_LANGBARITEMINFO* info) {
   if (!info) return E_INVALIDARG;
   info->clsidService = CLSID_JianhuanTextService;
   info->guidItem = GUID_JianhuanLangBarItem;
-  info->dwStyle = TF_LBI_STYLE_BTN_BUTTON;
+  info->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_BTN_MENU | TF_LBI_STYLE_SHOWNINTRAY;
   info->ulSort = 0;
   wcscpy_s(info->szDescription, L"简焕");
   return S_OK;
@@ -71,23 +99,15 @@ STDMETHODIMP JianhuanLangBarItem::GetTooltipString(BSTR* text) {
 
 STDMETHODIMP JianhuanLangBarItem::GetIcon(HICON* icon) {
   if (!icon) return E_INVALIDARG;
-  if (!icon_) {
-    HMODULE module = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&langbar_anchor), &module);
-    wchar_t path[MAX_PATH] = {};
-    GetModuleFileNameW(module, path, MAX_PATH);
-    const auto ico = std::filesystem::path(path).parent_path() / "jianhuan.ico";
-    icon_ = static_cast<HICON>(LoadImageW(nullptr, ico.c_str(), IMAGE_ICON, 16, 16, LR_LOADFROMFILE));
-  }
-  *icon = icon_;
-  return S_OK;
+  const bool ascii = jianhuan::Engine::instance().get_option(g_current_session, "ascii_mode");
+  *icon = ModeIcon(ascii);
+  return *icon ? S_OK : E_FAIL;
 }
 
 STDMETHODIMP JianhuanLangBarItem::GetText(BSTR* text) {
   if (!text) return E_INVALIDARG;
   const bool ascii = jianhuan::Engine::instance().get_option(g_current_session, "ascii_mode");
-  *text = SysAllocString(ascii ? L"英" : L"中");
+  *text = SysAllocString(ascii ? L"简焕·英" : L"简焕·中");
   return *text ? S_OK : E_OUTOFMEMORY;
 }
 

@@ -24,6 +24,8 @@ class JianhuanLangBarItem : public ITfLangBarItemButton {
  private:
   ~JianhuanLangBarItem();
   void ApplyCommand(UINT id);
+  HICON ModeIcon(bool ascii);
   LONG ref_ = 1;
-  HICON icon_ = nullptr;
+  HICON zh_icon_ = nullptr;
+  HICON en_icon_ = nullptr;
 };

@@ -31,4 +31,11 @@ const lines = [...best.entries()].map(([c, [t]]) => `${c}\t${t}`);
 fs.writeFileSync(path.join(root, "data", "jianhuan_revcode.txt"), lines.join("\n") + "\n");
 const tlines = [...bestText.entries()].map(([t, [c]]) => `${t}\t${c}`);
 fs.writeFileSync(path.join(root, "data", "jianhuan_code.txt"), tlines.join("\n") + "\n");
-console.log("revcode entries", lines.length, "code entries", tlines.length);
+const syl = new Set();
+const simpBody = fs.readFileSync(path.join(root, "data", "pinyin_simp.dict.yaml"), "utf8").split("...")[1] || "";
+for (const line of simpBody.split(/\r?\n/)) {
+  const p = line.split("\t");
+  if (p.length >= 2 && /^[a-z]+$/.test(p[1])) syl.add(p[1]);
+}
+fs.writeFileSync(path.join(root, "data", "jianhuan_syllables.txt"), [...syl].join("\n") + "\n");
+console.log("revcode entries", lines.length, "code entries", tlines.length, "syllables", syl.size);

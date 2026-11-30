@@ -39124,6 +39124,7 @@ woganjuexian	我感觉咸
 woganjuexiang	我感觉香
 woganjuechou	我感觉臭
 zenmeshuo	怎么说
+biyuan	闭源
 chuangqianmingyueguang	床前明月光
 yishidishangshuang	疑是地上霜
 jutouwangmingyue	举头望明月

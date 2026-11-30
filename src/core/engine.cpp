@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <cmath>
 #include <cstdlib>
 #include <algorithm>
@@ -40,6 +41,7 @@ struct Engine::Impl {
   std::string user_freq_path;
   std::unordered_map<std::string, std::string> code;
   std::unordered_map<std::string, std::string> revcode;
+  std::unordered_set<std::string> syllables;
   std::unordered_map<char32_t, std::uint32_t> uni;
   std::unordered_map<std::uint64_t, std::uint32_t> bi;
   std::uint32_t vocab = 0;
@@ -111,6 +113,32 @@ void LoadRevCode(Engine::Impl* impl, const std::string& path) {
     if (tab == std::string::npos) continue;
     impl->revcode[line.substr(0, tab)] = line.substr(tab + 1);
   }
+}
+
+void LoadSyllables(Engine::Impl* impl, const std::string& path) {
+  std::ifstream file(path);
+  if (!file.is_open()) return;
+  std::string line;
+  while (std::getline(file, line)) {
+    if (!line.empty()) impl->syllables.insert(line);
+  }
+}
+
+// Greedy longest-match: true if input segments cleanly into known syllables.
+bool ValidSyllableSequence(Engine::Impl* impl, const std::string& in) {
+  std::size_t pos = 0;
+  while (pos < in.size()) {
+    bool matched = false;
+    for (std::size_t len = std::min<std::size_t>(6, in.size() - pos); len >= 1; len--) {
+      if (impl->syllables.count(in.substr(pos, len))) {
+        pos += len;
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) return false;
+  }
+  return true;
 }
 
 // Personalization: append-only log of committed texts; counts loaded at init.
@@ -224,7 +252,7 @@ double AdjEditDistance(const std::string& a, const std::string& b) {
 
 // Engine-side fuzzy-pinyin + keyboard-typo expansion (the vendored librime
 // lacks fuzz/correction build support). Generates alternate input spellings.
-std::vector<std::string> TypoFuzzyVariants(const std::string& in) {
+std::vector<std::string> TypoFuzzyVariants(const std::string& in, bool fuzzy_only) {
   std::vector<std::string> out;
   const auto push = [&](std::string v) {
     if (v != in && v.size() >= 2 && out.size() < 80 &&
@@ -246,16 +274,18 @@ std::vector<std::string> TypoFuzzyVariants(const std::string& in) {
     return r;
   };
   for (std::size_t i = 0; i < in.size(); i++) {
-    push(in.substr(0, i) + in.substr(i + 1));
-    if (i + 1 < in.size()) {
-      std::string v = in;
-      std::swap(v[i], v[i + 1]);
-      push(v);
-    }
-    for (char k : neighbors(in[i])) {
-      std::string v = in;
-      v[i] = k;
-      push(v);
+    if (!fuzzy_only) {
+      push(in.substr(0, i) + in.substr(i + 1));
+      if (i + 1 < in.size()) {
+        std::string v = in;
+        std::swap(v[i], v[i + 1]);
+        push(v);
+      }
+      for (char k : neighbors(in[i])) {
+        std::string v = in;
+        v[i] = k;
+        push(v);
+      }
     }
     if (in[i] == 'n' || in[i] == 'l') {
       std::string v = in;
@@ -322,6 +352,7 @@ bool Engine::initialize(const std::string& shared_data_dir,
   LoadFreq(impl_, (std::filesystem::path(shared_data_dir) / "jianhuan_freq.txt").string());
   LoadCode(impl_, (std::filesystem::path(shared_data_dir) / "jianhuan_code.txt").string());
   LoadRevCode(impl_, (std::filesystem::path(shared_data_dir) / "jianhuan_revcode.txt").string());
+  LoadSyllables(impl_, (std::filesystem::path(shared_data_dir) / "jianhuan_syllables.txt").string());
   LoadLm(impl_, (std::filesystem::path(shared_data_dir) / "jianhuan_lm.txt").string());
   LoadUserFreq(impl_, (std::filesystem::path(user_data_dir) / "jianhuan_user_freq.txt").string());
 
@@ -501,11 +532,39 @@ bool Engine::get_context(std::uint64_t session, Context& context) {
   // surface their best word; unified score ranks them by frequency+distance.
   if (context.page_no == 0 && !full_match && input.size() >= 2 &&
       impl_->predict.find(input) == impl_->predict.end()) {
-    for (const auto& variant : TypoFuzzyVariants(input)) {
-      if (injected.size() >= 8) break;
+    // Single valid syllables only get fuzzy variants. A valid syllable sequence
+    // that is a known word stays fuzzy-only only if its own frequency already
+    // beats the best typo target; otherwise (nishui->你说) correct it.
+    bool fuzzy_only = impl_->syllables.count(input) > 0;
+    if (!fuzzy_only && ValidSyllableSequence(impl_, input)) {
+      const auto kit = impl_->revcode.find(input);
+      if (kit != impl_->revcode.end()) {
+        const auto kif = impl_->freq.find(kit->second);
+        const double known_freq = kif != impl_->freq.end() ? kif->second : 0.0;
+        double best_target = 0.0;
+        for (const auto& variant : TypoFuzzyVariants(input, false)) {
+          const auto rit = impl_->revcode.find(variant);
+          if (rit == impl_->revcode.end()) continue;
+          const auto fit = impl_->freq.find(rit->second);
+          if (fit != impl_->freq.end()) best_target = std::max(best_target, fit->second);
+        }
+        fuzzy_only = known_freq >= best_target;
+      }
+    }
+    // Collect variant->word hits, rank by dictionary frequency so the most
+    // likely intended word (e.g. 你说 for nishui) is injected first.
+    std::vector<std::pair<std::string, double>> hits;
+    for (const auto& variant : TypoFuzzyVariants(input, fuzzy_only)) {
       const auto rit = impl_->revcode.find(variant);
       if (rit == impl_->revcode.end()) continue;
-      const std::string& text = rit->second;
+      const auto fit = impl_->freq.find(rit->second);
+      const double f = fit != impl_->freq.end() ? fit->second : 0.0;
+      hits.emplace_back(rit->second, f);
+    }
+    std::stable_sort(hits.begin(), hits.end(),
+                     [](const auto& a, const auto& b) { return a.second > b.second; });
+    for (const auto& [text, f] : hits) {
+      if (injected.size() >= 8) break;
       const bool present = std::any_of(context.candidates.begin(), context.candidates.end(),
                                        [&](const Candidate& c) { return c.text == text; });
       if (!present) {

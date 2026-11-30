@@ -51871,6 +51871,7 @@
 我感觉香	woganjuexiang
 我感觉臭	woganjuechou
 怎么说	zenmeshuo
+闭源	biyuan
 床前明月光	chuangqianmingyueguang
 疑是地上霜	yishidishangshuang
 举头望明月	jutouwangmingyue
