@@ -5,6 +5,7 @@
 
 namespace jianhuan {
 
+/** Decide whether the IME consumes a keystroke (vs passing it to the app). */
 inline bool ShouldEatKeyPolicy(bool ascii_mode, bool composing, bool ascii_punct,
                                UINT vk, bool ctrl, bool alt, bool win, int keycode) {
   if (ascii_mode) return false;

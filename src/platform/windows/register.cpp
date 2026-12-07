@@ -5,7 +5,6 @@
 #include "registration.h"
 
 namespace {
-
 std::wstring GetArg(int argc, wchar_t** argv, const wchar_t* prefix) {
   const std::wstring key = prefix;
   for (int i = 1; i < argc; ++i) {
@@ -16,7 +15,6 @@ std::wstring GetArg(int argc, wchar_t** argv, const wchar_t* prefix) {
   }
   return {};
 }
-
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {

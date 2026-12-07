@@ -3,10 +3,10 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 #include "jianhuan/settings.h"
 
 namespace {
-
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr wchar_t kClassName[] = L"JianhuanTrayWindow";
 constexpr UINT kCmdSettings = 1;
@@ -17,24 +17,22 @@ constexpr UINT kCmdFull = 5;
 constexpr UINT kCmdAbout = 6;
 constexpr UINT kCmdExit = 7;
 constexpr UINT kCmdAscii = 8;
-
+constexpr UINT kClipBase = 200;
+std::vector<std::wstring> g_clipboard;
 std::string UserDir() {
   wchar_t appdata[MAX_PATH] = {};
   GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
   return (std::filesystem::path(appdata) / "Jianhuan").string();
 }
-
 std::wstring ExeDir() {
   wchar_t path[MAX_PATH] = {};
   GetModuleFileNameW(nullptr, path, MAX_PATH);
   return std::filesystem::path(path).parent_path().wstring();
 }
-
 void OpenSettings() {
   const auto exe = std::filesystem::path(ExeDir()) / "jianhuan_settings.exe";
   ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
-
 void ShowMenu(HWND hwnd) {
   jianhuan::Settings settings;
   jianhuan::load_settings(UserDir(), settings);
@@ -47,6 +45,15 @@ void ShowMenu(HWND hwnd) {
   AppendMenuW(menu, MF_STRING | (settings.full_shape ? MF_CHECKED : 0), kCmdFull, L"全角");
   AppendMenuW(menu, MF_STRING | (settings.ascii_mode ? MF_CHECKED : 0), kCmdAscii, L"英文模式");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  if (!g_clipboard.empty()) {
+    HMENU clip = CreatePopupMenu();
+    for (std::size_t i = 0; i < g_clipboard.size(); i++) {
+      std::wstring label = g_clipboard[i];
+      if (label.size() > 24) label = label.substr(0, 24) + L"…";
+      AppendMenuW(clip, MF_STRING, kClipBase + static_cast<UINT>(i), label.c_str());
+    }
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(clip), L"剪贴板历史");
+  }
   AppendMenuW(menu, MF_STRING, kCmdAbout, L"关于简焕");
   AppendMenuW(menu, MF_STRING, kCmdExit, L"退出托盘");
   POINT pt = {};
@@ -55,6 +62,21 @@ void ShowMenu(HWND hwnd) {
   const UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, nullptr);
   DestroyMenu(menu);
   if (cmd == 0) return;
+  if (cmd >= kClipBase && cmd < kClipBase + g_clipboard.size()) {
+    const std::wstring& entry = g_clipboard[cmd - kClipBase];
+    if (OpenClipboard(hwnd)) {
+      EmptyClipboard();
+      HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (entry.size() + 1) * sizeof(wchar_t));
+      if (mem) {
+        wchar_t* dest = static_cast<wchar_t*>(GlobalLock(mem));
+        wcscpy_s(dest, entry.size() + 1, entry.c_str());
+        GlobalUnlock(mem);
+        SetClipboardData(CF_UNICODETEXT, mem);
+      }
+      CloseClipboard();
+    }
+    return;
+  }
   if (cmd == kCmdSettings) {
     OpenSettings();
     return;
@@ -74,12 +96,10 @@ void ShowMenu(HWND hwnd) {
   if (cmd == kCmdAscii) settings.ascii_mode = !settings.ascii_mode;
   jianhuan::save_settings(UserDir(), settings);
 }
-
 HHOOK g_hook = nullptr;
 UINT g_toggle_msg = 0;
 bool g_shift_down = false;
 bool g_shift_tap = false;
-
 LRESULT CALLBACK KeyboardHook(int code, WPARAM wparam, LPARAM lparam) {
   if (code == HC_ACTION) {
     const auto* k = reinterpret_cast<KBDLLHOOKSTRUCT*>(lparam);
@@ -103,7 +123,6 @@ LRESULT CALLBACK KeyboardHook(int code, WPARAM wparam, LPARAM lparam) {
   }
   return CallNextHookEx(g_hook, code, wparam, lparam);
 }
-
 void RefreshTip(HWND hwnd) {
   jianhuan::Settings settings;
   jianhuan::load_settings(UserDir(), settings);
@@ -115,8 +134,26 @@ void RefreshTip(HWND hwnd) {
   wcscpy_s(nid.szTip, settings.ascii_mode ? L"简焕英" : L"简焕中");
   Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
-
 LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+  if (message == WM_CLIPBOARDUPDATE) {
+    if (OpenClipboard(hwnd)) {
+      HANDLE data = GetClipboardData(CF_UNICODETEXT);
+      if (data) {
+        const wchar_t* text = static_cast<const wchar_t*>(GlobalLock(data));
+        if (text && *text) {
+          std::wstring entry(text);
+          if (entry.size() > 200) entry.resize(200);
+          if (g_clipboard.empty() || g_clipboard.front() != entry) {
+            g_clipboard.insert(g_clipboard.begin(), entry);
+            if (g_clipboard.size() > 8) g_clipboard.resize(8);
+          }
+        }
+        GlobalUnlock(data);
+      }
+      CloseClipboard();
+    }
+    return 0;
+  }
   if (message == WM_TIMER) {
     RefreshTip(hwnd);
     return 0;
@@ -141,12 +178,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) 
       UnhookWindowsHookEx(g_hook);
       g_hook = nullptr;
     }
+    RemoveClipboardFormatListener(hwnd);
     PostQuitMessage(0);
     return 0;
   }
   return DefWindowProcW(hwnd, message, wparam, lparam);
 }
-
 }  // namespace
 
 int wmain() {
@@ -173,9 +210,9 @@ int wmain() {
   Shell_NotifyIconW(NIM_ADD, &nid);
   RefreshTip(hwnd);
   SetTimer(hwnd, 1, 1000, nullptr);
+  AddClipboardFormatListener(hwnd);
   g_toggle_msg = RegisterWindowMessageW(L"JianhuanToggleAscii");
   g_hook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardHook, GetModuleHandleW(nullptr), 0);
-
   MSG msg = {};
   while (GetMessageW(&msg, nullptr, 0, 0)) {
     TranslateMessage(&msg);

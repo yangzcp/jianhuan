@@ -7,10 +7,8 @@
 #include "guids.h"
 
 namespace {
-
 constexpr LANGID kLangId = MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
 constexpr wchar_t kDescription[] = L"简焕";
-
 std::wstring ClsidKeyPath(bool wow64) {
   wchar_t guid[64] = {};
   StringFromGUID2(CLSID_JianhuanTextService, guid, 64);
@@ -18,7 +16,6 @@ std::wstring ClsidKeyPath(bool wow64) {
                                   : L"Software\\Classes\\CLSID\\";
   return root + guid;
 }
-
 HRESULT WriteInprocServer(const std::wstring& key_path, const std::wstring& dll_path) {
   HKEY key = nullptr;
   LSTATUS status = RegCreateKeyExW(HKEY_CURRENT_USER, key_path.c_str(), 0, nullptr,
@@ -29,7 +26,6 @@ HRESULT WriteInprocServer(const std::wstring& key_path, const std::wstring& dll_
   RegSetValueExW(key, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(L"Jianhuan Text Service"),
                  static_cast<DWORD>((wcslen(L"Jianhuan Text Service") + 1) * sizeof(wchar_t)));
   RegCloseKey(key);
-
   const std::wstring inproc_path = key_path + L"\\InprocServer32";
   status = RegCreateKeyExW(HKEY_CURRENT_USER, inproc_path.c_str(), 0, nullptr,
                            REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nullptr, &key, nullptr);
@@ -43,7 +39,6 @@ HRESULT WriteInprocServer(const std::wstring& key_path, const std::wstring& dll_
   RegCloseKey(key);
   return S_OK;
 }
-
 HRESULT RegisterComClass(const std::wstring& dll64, const std::wstring& dll32) {
   HRESULT hr = WriteInprocServer(ClsidKeyPath(false), dll64);
   if (FAILED(hr)) {
@@ -54,7 +49,6 @@ HRESULT RegisterComClass(const std::wstring& dll64, const std::wstring& dll32) {
   }
   return hr;
 }
-
 HRESULT RegisterComClass() {
   HMODULE module = nullptr;
   GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -67,12 +61,10 @@ HRESULT RegisterComClass() {
   return RegisterComClass(dll64.wstring(),
                           std::filesystem::exists(dll32) ? dll32.wstring() : std::wstring{});
 }
-
 void UnregisterComClass() {
   RegDeleteTreeW(HKEY_CURRENT_USER, ClsidKeyPath(false).c_str());
   RegDeleteTreeW(HKEY_CURRENT_USER, ClsidKeyPath(true).c_str());
 }
-
 }  // namespace
 
 HRESULT RegisterProfiles() {
@@ -82,7 +74,6 @@ HRESULT RegisterProfiles() {
   if (FAILED(hr)) {
     return hr;
   }
-
   hr = profiles->Register(CLSID_JianhuanTextService);
   if (SUCCEEDED(hr)) {
     // AddLanguageProfile updates an existing profile in place. Do NOT remove it
@@ -100,7 +91,6 @@ HRESULT RegisterProfiles() {
   if (FAILED(hr)) {
     return hr;
   }
-
   ITfCategoryMgr* categories = nullptr;
   hr = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
                         IID_ITfCategoryMgr, reinterpret_cast<void**>(&categories));
@@ -132,7 +122,6 @@ HRESULT UnregisterJianhuanServer() {
     categories->UnregisterCategory(CLSID_JianhuanTextService, GUID_TFCAT_TIP_KEYBOARD, CLSID_JianhuanTextService);
     categories->Release();
   }
-
   ITfInputProcessorProfiles* profiles = nullptr;
   hr = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
                         IID_ITfInputProcessorProfiles, reinterpret_cast<void**>(&profiles));

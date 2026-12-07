@@ -12,6 +12,8 @@ class JianhuanTextService : public ITfTextInputProcessor,
                         public ITfKeyEventSink,
                         public ITfCompositionSink {
  public:
+  JianhuanTextService(const JianhuanTextService&) = delete;
+  JianhuanTextService& operator=(const JianhuanTextService&) = delete;
   JianhuanTextService();
 
   STDMETHODIMP QueryInterface(REFIID riid, void** object) override;
@@ -31,6 +33,11 @@ class JianhuanTextService : public ITfTextInputProcessor,
   STDMETHODIMP OnCompositionTerminated(TfEditCookie cookie, ITfComposition* composition) override;
 
   HRESULT HandleKey(TfEditCookie cookie, ITfContext* context, WPARAM wparam, LPARAM lparam);
+  HRESULT RefreshComposition(TfEditCookie cookie, ITfContext* context);
+  HRESULT HandleDigitKey(TfEditCookie cookie, ITfContext* context, int keycode, int mask);
+  HRESULT HandleSpaceKey(TfEditCookie cookie, ITfContext* context, int keycode, int mask);
+  HRESULT HandleDefaultKey(TfEditCookie cookie, ITfContext* context, int keycode, int mask);
+  HRESULT FinishKey(TfEditCookie cookie, ITfContext* context);
 
  private:
   ~JianhuanTextService();
@@ -71,6 +78,8 @@ class JianhuanTextService : public ITfTextInputProcessor,
   HWND toggle_hwnd_ = nullptr;
   UINT toggle_msg_ = 0;
   ULONGLONG last_toggle_tick_ = 0;
+  int last_synced_ascii_ = -1;
+  std::string app_exe_;
   IUIAutomation* uia_ = nullptr;
   HWND password_probe_hwnd_ = nullptr;
   bool password_probe_result_ = false;

@@ -7,6 +7,8 @@ class JianhuanTextService;
 
 class JianhuanEditSession : public ITfEditSession {
  public:
+  JianhuanEditSession(const JianhuanEditSession&) = delete;
+  JianhuanEditSession& operator=(const JianhuanEditSession&) = delete;
   JianhuanEditSession(JianhuanTextService* service, ITfContext* context, WPARAM wparam, LPARAM lparam);
 
   STDMETHODIMP QueryInterface(REFIID riid, void** object) override;

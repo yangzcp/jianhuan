@@ -5,6 +5,8 @@
 
 class JianhuanLangBarItem : public ITfLangBarItemButton {
  public:
+  JianhuanLangBarItem(const JianhuanLangBarItem&) = delete;
+  JianhuanLangBarItem& operator=(const JianhuanLangBarItem&) = delete;
   JianhuanLangBarItem();
 
   STDMETHODIMP QueryInterface(REFIID riid, void** object) override;

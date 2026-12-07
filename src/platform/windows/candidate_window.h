@@ -6,16 +6,31 @@
 #include <string>
 #include <vector>
 
+/** Layered GDI+ popup rendering the ranked candidate list (horizontal/vertical). */
 class CandidateWindow {
  public:
+  CandidateWindow() = default;
+  CandidateWindow(const CandidateWindow&) = delete;
+  CandidateWindow& operator=(const CandidateWindow&) = delete;
   ~CandidateWindow();
   void Show(int x, int y, const std::vector<std::string>& items, int highlighted);
   void Hide();
 
  private:
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
+  struct ItemLayout {
+    std::vector<bool> emoji;
+    std::vector<float> widths;
+    std::vector<float> numWidths;
+    float itemsWidth = 0;
+    float maxWidth = 0;
+  };
   void EnsureWindow();
   bool EnsureGdiplus();
+  void RebuildFonts(int size);
+  ItemLayout MeasureItems();
+  void DrawBackground(Gdiplus::Graphics& graphics, int width, int height);
+  void DrawItems(Gdiplus::Graphics& graphics, const ItemLayout& layout);
   void Render(int x, int y);
 
   struct FontMetrics {
@@ -36,4 +51,7 @@ class CandidateWindow {
 
   std::vector<std::wstring> items_;
   int highlighted_ = 0;
+  int font_size_ = 22;
+  bool vertical_ = false;
+  int theme_ = 0;
 };

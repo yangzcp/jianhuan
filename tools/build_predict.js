@@ -43,7 +43,7 @@ const seen = new Set();
 const lines = [];
 for (const [text, syllables] of entries) {
   for (const code of variants(syllables)) {
-    if (code.length < 5) continue;
+    if (code.length < 3) continue;
     const key = text + "\t" + code;
     if (seen.has(key)) continue;
     seen.add(key);

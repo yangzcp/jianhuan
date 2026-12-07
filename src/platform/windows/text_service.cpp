@@ -3,6 +3,7 @@
 #include <objbase.h>
 #include <inputscope.h>
 #include <uiautomation.h>
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -18,7 +19,6 @@ extern LONG g_dll_ref;
 std::uint64_t g_current_session = 0;
 
 namespace {
-
 void TsfLog(const std::wstring& message) {
   wchar_t appdata[MAX_PATH] = {};
   GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
@@ -30,11 +30,9 @@ void TsfLog(const std::wstring& message) {
     log << GetTickCount64() << L" " << message << L"\n";
   }
 }
-
 }  // namespace
 
 namespace {
-
 std::wstring ToWide(const std::string& text) {
   if (text.empty()) return {};
   const int length = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0);
@@ -42,7 +40,6 @@ std::wstring ToWide(const std::string& text) {
   MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), result.data(), length);
   return result;
 }
-
 std::string ToUtf8(const std::wstring& text) {
   if (text.empty()) return {};
   const int length = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
@@ -50,22 +47,40 @@ std::string ToUtf8(const std::wstring& text) {
   WideCharToMultiByte(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), result.data(), length, nullptr, nullptr);
   return result;
 }
-
 bool IsPunctToggle(WPARAM wparam) {
   return wparam == VK_OEM_PERIOD && (GetKeyState(VK_CONTROL) & 0x8000);
+}
+std::string ForegroundExeName() {
+  const HWND fg = GetForegroundWindow();
+  if (!fg) return {};
+  DWORD pid = 0;
+  GetWindowThreadProcessId(fg, &pid);
+  if (!pid) return {};
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!process) return {};
+  wchar_t path[MAX_PATH] = {};
+  DWORD size = MAX_PATH;
+  std::string name;
+  if (QueryFullProcessImageNameW(process, 0, path, &size)) {
+    const std::wstring full(path);
+    const auto pos = full.find_last_of(L"/");
+    std::wstring base = pos == std::wstring::npos ? full : full.substr(pos + 1);
+    for (auto& c : base) c = towlower(c);
+    name.assign(base.begin(), base.end());
+  }
+  CloseHandle(process);
+  return name;
 }
 
 bool IsShiftVk(WPARAM wparam) {
   return wparam == VK_SHIFT || wparam == VK_LSHIFT || wparam == VK_RSHIFT;
 }
-
 bool MapKey(WPARAM wparam, int& keycode, int& mask) {
   const UINT vk = static_cast<UINT>(wparam);
   mask = 0;
   if (GetKeyState(VK_SHIFT) & 0x8000) mask |= 1;
   if (GetKeyState(VK_CONTROL) & 0x8000) mask |= 4;
   if (GetKeyState(VK_MENU) & 0x8000) mask |= 8;
-
   switch (vk) {
     case VK_BACK: keycode = 0xff08; return true;
     case VK_TAB: keycode = 0xff09; return true;
@@ -84,7 +99,6 @@ bool MapKey(WPARAM wparam, int& keycode, int& mask) {
     case VK_INSERT: keycode = 0xff63; return true;
     default: break;
   }
-
   const UINT mapped = MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR);
   if (mapped == 0) {
     return false;
@@ -96,7 +110,6 @@ bool MapKey(WPARAM wparam, int& keycode, int& mask) {
   keycode = static_cast<int>(ch);
   return keycode >= 0x20 && keycode <= 0x7e;
 }
-
 }  // namespace
 
 JianhuanTextService::JianhuanTextService() {
@@ -165,7 +178,6 @@ bool JianhuanTextService::EnsureEngine() {
     }
   }
   const std::string shared_dir = data_dir.string();
-
   wchar_t appdata[MAX_PATH] = {};
   GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
   const std::string user_dir = (std::filesystem::path(appdata) / "Jianhuan").string();
@@ -177,7 +189,6 @@ STDMETHODIMP JianhuanTextService::Activate(ITfThreadMgr* thread_mgr, TfClientId 
   thread_mgr_ = thread_mgr;
   thread_mgr_->AddRef();
   client_id_ = client_id;
-
   if (!EnsureEngine()) {
     return E_FAIL;
   }
@@ -185,11 +196,13 @@ STDMETHODIMP JianhuanTextService::Activate(ITfThreadMgr* thread_mgr, TfClientId 
   if (session_ == 0) {
     return E_FAIL;
   }
-
   jianhuan::Settings settings;
   jianhuan::load_settings(jianhuan::Engine::instance().user_data_dir(), settings);
   jianhuan::Engine::instance().select_schema(session_, settings.schema_id);
-  jianhuan::Engine::instance().set_option(session_, "ascii_mode", settings.ascii_mode);
+  app_exe_ = ForegroundExeName();
+  const auto appIt = settings.app_ascii.find(app_exe_);
+  const bool startAscii = appIt != settings.app_ascii.end() ? appIt->second : settings.ascii_mode;
+  jianhuan::Engine::instance().set_option(session_, "ascii_mode", startAscii);
   jianhuan::Engine::instance().set_option(session_, "full_shape", settings.full_shape);
   jianhuan::Engine::instance().set_option(session_, "ascii_punct", settings.ascii_punct);
   if (!shift_timer_hwnd_) {
@@ -215,7 +228,6 @@ STDMETHODIMP JianhuanTextService::Activate(ITfThreadMgr* thread_mgr, TfClientId 
   g_current_session = session_;
   TsfLog(L"Activate session=" + std::to_wstring(session_) + L" schema=" +
          std::wstring(settings.schema_id.begin(), settings.schema_id.end()));
-
   ITfLangBarItemMgr* langbar_mgr = nullptr;
   if (SUCCEEDED(thread_mgr_->QueryInterface(IID_ITfLangBarItemMgr, reinterpret_cast<void**>(&langbar_mgr)))) {
     langbar_item_ = new (std::nothrow) JianhuanLangBarItem();
@@ -224,7 +236,6 @@ STDMETHODIMP JianhuanTextService::Activate(ITfThreadMgr* thread_mgr, TfClientId 
     }
     langbar_mgr->Release();
   }
-
   ITfKeystrokeMgr* keystroke = nullptr;
   if (SUCCEEDED(thread_mgr_->QueryInterface(IID_ITfKeystrokeMgr, reinterpret_cast<void**>(&keystroke)))) {
     keystroke->AdviseKeyEventSink(client_id_, this, TRUE);
@@ -474,6 +485,7 @@ void JianhuanTextService::DebouncedToggle() {
   jianhuan::Settings settings;
   jianhuan::load_settings(engine.user_data_dir(), settings);
   settings.ascii_mode = value;
+  if (!app_exe_.empty()) settings.app_ascii[app_exe_] = value;
   jianhuan::save_settings(engine.user_data_dir(), settings);
   RefreshLangBarText();
   SyncInputIndicator();
@@ -491,6 +503,9 @@ void JianhuanTextService::RefreshLangBarText() {
 
 void JianhuanTextService::SyncInputIndicator() {
   if (!thread_mgr_ || session_ == 0) return;
+  const int cur = AsciiMode() ? 1 : 0;
+  if (cur == last_synced_ascii_) return;
+  last_synced_ascii_ = cur;
   ITfCompartmentMgr* mgr = nullptr;
   if (FAILED(thread_mgr_->QueryInterface(IID_ITfCompartmentMgr, reinterpret_cast<void**>(&mgr))) || !mgr) {
     return;
@@ -571,60 +586,65 @@ STDMETHODIMP JianhuanTextService::OnCompositionTerminated(TfEditCookie, ITfCompo
 HRESULT JianhuanTextService::HandleKey(TfEditCookie cookie, ITfContext* context, WPARAM wparam, LPARAM) {
   TsfLog(L"HandleKey vk=" + std::to_wstring(wparam));
   if (!context || session_ == 0) return E_FAIL;
-  if (wparam == 0) {
-    jianhuan::Context engine_context;
-    if (jianhuan::Engine::instance().get_context(session_, engine_context)) {
-      UpdateComposition(cookie, context, engine_context);
-    }
-    return S_OK;
-  }
+  if (wparam == 0) return RefreshComposition(cookie, context);
   int keycode = 0;
   int mask = 0;
-  if (!MapKey(wparam, keycode, mask)) {
-    return S_FALSE;
-  }
+  if (!MapKey(wparam, keycode, mask)) return S_FALSE;
+  if (keycode >= '1' && keycode <= '9') return HandleDigitKey(cookie, context, keycode, mask);
+  if (keycode == 0x20) return HandleSpaceKey(cookie, context, keycode, mask);
+  return HandleDefaultKey(cookie, context, keycode, mask);
+}
 
-  auto& engine = jianhuan::Engine::instance();
-  if (keycode >= '1' && keycode <= '9') {
-    jianhuan::Context c;
-    engine.get_context(session_, c);
-    const std::string raw = engine.raw_input(session_);
-    const int disp = keycode - '1';
-    const int n = static_cast<int>(c.candidates.size());
-    if (!raw.empty() && disp == n) {
-      return CommitAndFinish(cookie, context, raw, true);
-    }
-    if (disp < n) {
-      engine.select_candidate_on_current_page(session_, static_cast<std::size_t>(disp));
-    } else {
-      engine.process_key(session_, keycode, mask);
-    }
-  } else if (keycode == 0x20) {
-    jianhuan::Context c;
-    engine.get_context(session_, c);
-    const std::string raw = engine.raw_input(session_);
-    if (!c.candidates.empty()) {
-      const int hi = c.highlighted < 0 ? 0 : c.highlighted;
-      engine.select_candidate_on_current_page(session_, static_cast<std::size_t>(hi));
-    } else if (!raw.empty()) {
-      return CommitAndFinish(cookie, context, raw, true);
-    } else {
-      engine.process_key(session_, keycode, mask);
-    }
-  } else {
-    engine.process_key(session_, keycode, mask);
-  }
-
-  std::string commit;
-  if (engine.get_commit(session_, commit)) {
-    CommitAndFinish(cookie, context, commit, false);
-  }
-
+HRESULT JianhuanTextService::RefreshComposition(TfEditCookie cookie, ITfContext* context) {
   jianhuan::Context engine_context;
-  if (engine.get_context(session_, engine_context)) {
+  if (jianhuan::Engine::instance().get_context(session_, engine_context)) {
     UpdateComposition(cookie, context, engine_context);
   }
   return S_OK;
+}
+
+HRESULT JianhuanTextService::HandleDigitKey(TfEditCookie cookie, ITfContext* context, int keycode, int mask) {
+  auto& engine = jianhuan::Engine::instance();
+  jianhuan::Context c;
+  engine.get_context(session_, c);
+  const std::string raw = engine.raw_input(session_);
+  const int disp = keycode - '1';
+  const int n = static_cast<int>(c.candidates.size());
+  if (!raw.empty() && disp == n) return CommitAndFinish(cookie, context, raw, true);
+  if (disp < n) {
+    engine.select_candidate_on_current_page(session_, static_cast<std::size_t>(disp));
+  } else {
+    engine.process_key(session_, keycode, mask);
+  }
+  return FinishKey(cookie, context);
+}
+
+HRESULT JianhuanTextService::HandleSpaceKey(TfEditCookie cookie, ITfContext* context, int keycode, int mask) {
+  auto& engine = jianhuan::Engine::instance();
+  jianhuan::Context c;
+  engine.get_context(session_, c);
+  const std::string raw = engine.raw_input(session_);
+  if (!c.candidates.empty()) {
+    const int hi = c.highlighted < 0 ? 0 : c.highlighted;
+    engine.select_candidate_on_current_page(session_, static_cast<std::size_t>(hi));
+  } else if (!raw.empty()) {
+    return CommitAndFinish(cookie, context, raw, true);
+  } else {
+    engine.process_key(session_, keycode, mask);
+  }
+  return FinishKey(cookie, context);
+}
+
+HRESULT JianhuanTextService::HandleDefaultKey(TfEditCookie cookie, ITfContext* context, int keycode, int mask) {
+  jianhuan::Engine::instance().process_key(session_, keycode, mask);
+  return FinishKey(cookie, context);
+}
+
+HRESULT JianhuanTextService::FinishKey(TfEditCookie cookie, ITfContext* context) {
+  auto& engine = jianhuan::Engine::instance();
+  std::string commit;
+  if (engine.get_commit(session_, commit)) CommitAndFinish(cookie, context, commit, false);
+  return RefreshComposition(cookie, context);
 }
 
 HRESULT JianhuanTextService::InsertText(TfEditCookie cookie, ITfContext* context, const std::string& text) {
@@ -655,7 +675,6 @@ HRESULT JianhuanTextService::UpdateComposition(TfEditCookie cookie, ITfContext* 
     return S_OK;
   }
   composing_ = true;
-
   if (!composition_) {
     ITfContextOwnerCompositionServices* services = nullptr;
     if (FAILED(context->QueryInterface(IID_ITfContextOwnerCompositionServices, reinterpret_cast<void**>(&services)))) {
@@ -676,14 +695,12 @@ HRESULT JianhuanTextService::UpdateComposition(TfEditCookie cookie, ITfContext* 
   if (!composition_) {
     return E_FAIL;
   }
-
   ITfRange* range = nullptr;
   if (FAILED(composition_->GetRange(&range)) || !range) {
     return E_FAIL;
   }
   const std::wstring preedit = ToWide(engine_context.preedit);
   range->SetText(cookie, 0, preedit.c_str(), static_cast<LONG>(preedit.size()));
-
   RECT rect = {};
   BOOL clipped = FALSE;
   bool have_rect = false;
@@ -701,7 +718,6 @@ HRESULT JianhuanTextService::UpdateComposition(TfEditCookie cookie, ITfContext* 
   }
   last_rect_ = rect;
   have_last_rect_ = true;
-
   SyncInputIndicator();
   ShowCandidates(engine_context, rect.left, rect.bottom);
   TsfLog(L"Show candidates=" + std::to_wstring(engine_context.candidates.size()) + L" preedit_len=" +
@@ -715,7 +731,10 @@ void JianhuanTextService::ShowCandidates(const jianhuan::Context& c, int x, int 
   items.reserve(c.candidates.size() + 1);
   for (const auto& candidate : c.candidates) items.push_back(candidate.text);
   const std::string raw = jianhuan::Engine::instance().raw_input(session_);
-  if (!raw.empty()) items.push_back(raw);
+  if (!raw.empty() &&
+      std::find(items.begin(), items.end(), raw) == items.end()) {
+    items.push_back(raw);
+  }
   candidate_.Show(x, y, items, c.highlighted);
 }
 

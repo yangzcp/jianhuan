@@ -33,6 +33,17 @@ for (const line of fs.readFileSync(path.join(root, "data", "jianhuan_revcode.txt
   if (c && t && !revcode.has(c)) revcode.set(c, t);
 }
 let anagrams = null;
+function getAnagrams() {
+  if (!anagrams) {
+    anagrams = new Map();
+    for (const w of englishSet) {
+      const key = [...w].sort().join("");
+      if (!anagrams.has(key)) anagrams.set(key, []);
+      anagrams.get(key).push(w);
+    }
+  }
+  return anagrams;
+}
 const codeToTexts = new Map();
 for (const line of fs.readFileSync(path.join(root, "data", "jianhuan_code.txt"), "utf8").split(/\r?\n/)) {
   const [t, c] = line.split("\t");
@@ -42,15 +53,7 @@ for (const line of fs.readFileSync(path.join(root, "data", "jianhuan_code.txt"),
   }
 }
 function extraAccept(input) {
-  if (!anagrams) {
-    anagrams = new Map();
-    for (const w of englishSet) {
-      const key = [...w].sort().join("");
-      if (!anagrams.has(key)) anagrams.set(key, []);
-      anagrams.get(key).push(w);
-    }
-  }
-  return [...(codeToTexts.get(input) || []), ...(anagrams.get([...input].sort().join("")) || [])];
+  return [...(codeToTexts.get(input) || []), ...(getAnagrams().get([...input].sort().join("")) || [])];
 }
 function variants(syl) {
   const out = [];
@@ -87,6 +90,18 @@ for (const line of fs.readFileSync(path.join(root, "data", "pinyin_simp.dict.yam
   const p = line.split("\t");
   if (p.length >= 2 && /^[a-z]+$/.test(p[1])) singleSyllables.add(p[1]);
 }
+const syllableSet = new Set(fs.readFileSync(path.join(root, "data", "jianhuan_syllables.txt"), "utf8").split(/\r?\n/).filter(Boolean));
+function validSeq(s) {
+  let pos = 0;
+  while (pos < s.length) {
+    let ok = false;
+    for (let len = Math.min(6, s.length - pos); len >= 1; len--) {
+      if (syllableSet.has(s.slice(pos, pos + len))) { pos += len; ok = true; break; }
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
 const englishSet = new Set();
 for (const line of fs.readFileSync(path.join(root, "data", "jianhuan_english.dict.yaml"), "utf8").split("...")[1].split(/\r?\n/)) {
   const p = line.split("\t");
@@ -115,7 +130,8 @@ function push(input, accept, kind) {
 for (const [text, syl] of entries) {
   const full = syl.join("");
   const strictFull = full.length >= 5 && !singleSyllables.has(full) && !englishSet.has(full);
-  push(full, union(strictFull ? fullMap.get(full) : null, extraAccept(full)), "full");
+  const ambiguousEnglishTypo = getAnagrams().has([...full].sort().join("")) && validSeq(full);
+  push(full, ambiguousEnglishTypo ? null : union(strictFull ? fullMap.get(full) : null, extraAccept(full)), "full");
   const mx = mixed(syl);
   if (mx.length >= 5) push(mx, union(variantPrefixMap.get(mx), completions(mx), extraAccept(mx)), "mixed");
   if (full.length - 1 >= 5) push(full.slice(0, -1), union(acceptableForPrefix(full.slice(0, -1)), completions(full.slice(0, -1)), fullMap.get(full.slice(0, -1)), extraAccept(full.slice(0, -1))), "partial");

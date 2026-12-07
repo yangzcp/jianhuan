@@ -20,6 +20,7 @@ struct Context {
   std::vector<Candidate> candidates;
 };
 
+/** Singleton facade over librime: sessions, key processing, ranked candidates. */
 class Engine {
  public:
   static Engine& instance();

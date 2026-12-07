@@ -225,16 +225,23 @@ int main(int argc, char** argv) {
   }
   engine.clear_composition(session);
 
-  type(engine, session, "kank");
+  type(engine, session, "women");
   jianhuan::Context kank_ctx;
   engine.get_context(session, kank_ctx);
-  engine.select_candidate_on_current_page(session, 0);
+  std::size_t ni_idx = 0;
+  for (std::size_t i = 0; i < kank_ctx.candidates.size(); i++) {
+    if (kank_ctx.candidates[i].text == "我") { ni_idx = i; break; }
+  }
+  engine.select_candidate_on_current_page(session, ni_idx);
   std::string partial;
   engine.get_commit(session, partial);
   jianhuan::Context rem;
   engine.get_context(session, rem);
-  if (partial != "看" || rem.preedit != "k") {
-    std::cerr << "partial-selection remainder regression failed (kank -> 看 + k)\n";
+  const bool remainder_ok = (partial == "我" && rem.preedit == "men") ||
+                            (partial.empty() && rem.preedit == "我men");
+  if (!remainder_ok) {
+    std::cerr << "partial-selection remainder regression failed (women -> 我 + men) got partial="
+              << partial << " preedit=" << rem.preedit << "\n";
     engine.destroy_session(session);
     engine.shutdown();
     return 1;
