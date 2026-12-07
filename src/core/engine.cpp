@@ -601,7 +601,7 @@ bool Engine::get_context(std::uint64_t session, Context& context) {
     s -= 0.001 * clen;
     // Self-trained char-bigram LM as a secondary signal (tie-break among
     // equal-frequency candidates), never overriding dictionary frequency.
-    if (impl_->lm_loaded) s += 0.5 * LmScore(impl_, text);
+    if (impl_->lm_loaded) s += 0.01 * LmScore(impl_, text);
     // Keyboard-adjacency-weighted edit distance penalizes misspelled codes,
     // so adjacent-key typos rank above random ones.
     const auto cit = impl_->code.find(text);
@@ -620,8 +620,22 @@ bool Engine::get_context(std::uint64_t session, Context& context) {
                              std::find(b->second.begin(), b->second.end(), text) != b->second.end();
       if (!prefix && !in_bucket) s -= 3.0;
     }
-    // Prefer candidates whose full code covers the whole input (exact or a
-    // completion), so a shorter prefix-word cannot outrank the full match.
+    // Word-first (industry): a real dictionary word whose full code equals the
+    // input leads; a completion (code starts with input) next; a partial cover
+    // (single char / constructed fragment) gets no bonus.
+    if (freq > 0.0 && cit != impl_->code.end()) {
+      const std::string& c = cit->second;
+      if (c == input) {
+        s += 12.0;
+      } else if (c.size() > input.size() && c.compare(0, input.size(), input) == 0) {
+        s += 4.0;
+      }
+    }
+    // Typo-corrected intended words also lead over partial single chars.
+    if (std::find(typo_injected.begin(), typo_injected.end(), text) != typo_injected.end()) {
+      s += 6.0;
+    }
+    // Predicted completions (mixed/abbrev codes) also lead over partial chars.
     if (input.size() >= 5 && clen >= static_cast<int>(input.size())) {
       const auto b = impl_->predict.find(input);
       if (b != impl_->predict.end() &&

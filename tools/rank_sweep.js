@@ -27,6 +27,31 @@ const fullCodes = entries.map(([t, s]) => [t, s.join("")]);
 const fullMap = new Map();
 const variantMap = new Map();
 const variantPrefixMap = new Map();
+const revcode = new Map();
+for (const line of fs.readFileSync(path.join(root, "data", "jianhuan_revcode.txt"), "utf8").split(/\r?\n/)) {
+  const [c, t] = line.split("\t");
+  if (c && t && !revcode.has(c)) revcode.set(c, t);
+}
+let anagrams = null;
+const codeToTexts = new Map();
+for (const line of fs.readFileSync(path.join(root, "data", "jianhuan_code.txt"), "utf8").split(/\r?\n/)) {
+  const [t, c] = line.split("\t");
+  if (t && c) {
+    if (!codeToTexts.has(c)) codeToTexts.set(c, []);
+    codeToTexts.get(c).push(t);
+  }
+}
+function extraAccept(input) {
+  if (!anagrams) {
+    anagrams = new Map();
+    for (const w of englishSet) {
+      const key = [...w].sort().join("");
+      if (!anagrams.has(key)) anagrams.set(key, []);
+      anagrams.get(key).push(w);
+    }
+  }
+  return [...(codeToTexts.get(input) || []), ...(anagrams.get([...input].sort().join("")) || [])];
+}
 function variants(syl) {
   const out = [];
   for (let k = 0; k <= syl.length; k++) {
@@ -72,7 +97,7 @@ function completions(input) {
 }
 function union(...lists) {
   const out = [];
-  for (const l of lists) for (const t of l || []) if (!out.includes(t)) out.push(t);
+  for (const l of lists) for (const t of l || []) if (t && !out.includes(t)) out.push(t);
   return out.length ? out : null;
 }
 
@@ -90,10 +115,10 @@ function push(input, accept, kind) {
 for (const [text, syl] of entries) {
   const full = syl.join("");
   const strictFull = full.length >= 5 && !singleSyllables.has(full) && !englishSet.has(full);
-  push(full, strictFull ? fullMap.get(full) : null, "full");
+  push(full, union(strictFull ? fullMap.get(full) : null, extraAccept(full)), "full");
   const mx = mixed(syl);
-  if (mx.length >= 5) push(mx, union(variantPrefixMap.get(mx), completions(mx)), "mixed");
-  if (full.length - 1 >= 5) push(full.slice(0, -1), union(acceptableForPrefix(full.slice(0, -1)), completions(full.slice(0, -1)), fullMap.get(full.slice(0, -1))), "partial");
+  if (mx.length >= 5) push(mx, union(variantPrefixMap.get(mx), completions(mx), extraAccept(mx)), "mixed");
+  if (full.length - 1 >= 5) push(full.slice(0, -1), union(acceptableForPrefix(full.slice(0, -1)), completions(full.slice(0, -1)), fullMap.get(full.slice(0, -1)), extraAccept(full.slice(0, -1))), "partial");
 }
 for (const w of english) push(w, [w], "english");
 for (const w of common) push(w, acceptableForPrefix(w) || null, "common");
