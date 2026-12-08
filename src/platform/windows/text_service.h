@@ -33,9 +33,11 @@ class JianhuanTextService : public ITfTextInputProcessor,
   STDMETHODIMP OnCompositionTerminated(TfEditCookie cookie, ITfComposition* composition) override;
 
   HRESULT HandleKey(TfEditCookie cookie, ITfContext* context, WPARAM wparam, LPARAM lparam);
+  HRESULT HandleMouseSelect(TfEditCookie cookie, ITfContext* context, int index);
   HRESULT RefreshComposition(TfEditCookie cookie, ITfContext* context);
   HRESULT HandleDigitKey(TfEditCookie cookie, ITfContext* context, int keycode, int mask);
   HRESULT HandleSpaceKey(TfEditCookie cookie, ITfContext* context, int keycode, int mask);
+  HRESULT HandleEdgeCharKey(TfEditCookie cookie, ITfContext* context, bool first);
   HRESULT HandleDefaultKey(TfEditCookie cookie, ITfContext* context, int keycode, int mask);
   HRESULT FinishKey(TfEditCookie cookie, ITfContext* context);
 
@@ -46,10 +48,13 @@ class JianhuanTextService : public ITfTextInputProcessor,
   HRESULT InsertText(TfEditCookie cookie, ITfContext* context, const std::string& text);
   void EndComposition(TfEditCookie cookie);
   void ShowCandidates(const jianhuan::Context& c, int x, int y);
+  void OnCandidateClicked(int index);
+  void OnCandidateWheel(bool backward);
   HRESULT CommitAndFinish(TfEditCookie cookie, ITfContext* context, const std::string& text, bool clear);
   void ToggleOnShiftTap();
   void OnShiftTimer();
   void OnExternalToggle();
+  void OnSettingsChanged();
   void DebouncedToggle();
   void RefreshLangBarText();
   void SyncInputIndicator();
@@ -77,6 +82,7 @@ class JianhuanTextService : public ITfTextInputProcessor,
   HWND shift_timer_hwnd_ = nullptr;
   HWND toggle_hwnd_ = nullptr;
   UINT toggle_msg_ = 0;
+  UINT settings_msg_ = 0;
   ULONGLONG last_toggle_tick_ = 0;
   int last_synced_ascii_ = -1;
   std::string app_exe_;

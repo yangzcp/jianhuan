@@ -8,6 +8,13 @@ JianhuanEditSession::JianhuanEditSession(JianhuanTextService* service, ITfContex
   }
 }
 
+JianhuanEditSession::JianhuanEditSession(JianhuanTextService* service, ITfContext* context, int select_index)
+    : service_(service), context_(context), select_index_(select_index) {
+  if (context_) {
+    context_->AddRef();
+  }
+}
+
 STDMETHODIMP JianhuanEditSession::QueryInterface(REFIID riid, void** object) {
   if (!object) {
     return E_POINTER;
@@ -37,5 +44,8 @@ STDMETHODIMP_(ULONG) JianhuanEditSession::Release() {
 }
 
 STDMETHODIMP JianhuanEditSession::DoEditSession(TfEditCookie cookie) {
+  if (select_index_ >= 0) {
+    return service_->HandleMouseSelect(cookie, context_, select_index_);
+  }
   return service_->HandleKey(cookie, context_, wparam_, lparam_);
 }

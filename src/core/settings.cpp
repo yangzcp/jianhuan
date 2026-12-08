@@ -37,6 +37,10 @@ bool load_settings(const std::string& user_data_dir, Settings& settings) {
       settings.page_size = std::stoi(value);
     } else if (key == "font_size") {
       settings.font_size = std::stoi(value);
+    } else if (key == "font_family") {
+      if (!value.empty()) settings.font_family = value;
+    } else if (key == "show_comment") {
+      settings.show_comment = parse_bool(value);
     } else if (key == "vertical") {
       settings.vertical = parse_bool(value);
     } else if (key == "fuzzy") {
@@ -57,6 +61,8 @@ bool load_settings(const std::string& user_data_dir, Settings& settings) {
       settings.fuzzy_ing = parse_bool(value);
     } else if (key == "fuzzy_ang") {
       settings.fuzzy_ang = parse_bool(value);
+    } else if (key == "output_traditional") {
+      settings.output_traditional = parse_bool(value);
     } else if (key.rfind("app_", 0) == 0) {
       settings.app_ascii[key.substr(4)] = parse_bool(value);
     }
@@ -77,6 +83,8 @@ bool save_settings(const std::string& user_data_dir, const Settings& settings) {
   file << "ascii_punct=" << (settings.ascii_punct ? "true" : "false") << "\n";
   file << "page_size=" << settings.page_size << "\n";
   file << "font_size=" << settings.font_size << "\n";
+  file << "font_family=" << settings.font_family << "\n";
+  file << "show_comment=" << (settings.show_comment ? "true" : "false") << "\n";
   file << "vertical=" << (settings.vertical ? "true" : "false") << "\n";
   file << "fuzzy=" << (settings.fuzzy ? "true" : "false") << "\n";
   file << "theme=" << settings.theme << "\n";
@@ -87,6 +95,7 @@ bool save_settings(const std::string& user_data_dir, const Settings& settings) {
   file << "fuzzy_eng=" << (settings.fuzzy_eng ? "true" : "false") << "\n";
   file << "fuzzy_ing=" << (settings.fuzzy_ing ? "true" : "false") << "\n";
   file << "fuzzy_ang=" << (settings.fuzzy_ang ? "true" : "false") << "\n";
+  file << "output_traditional=" << (settings.output_traditional ? "true" : "false") << "\n";
   for (const auto& [exe, ascii] : settings.app_ascii) {
     file << "app_" << exe << "=" << (ascii ? "true" : "false") << "\n";
   }

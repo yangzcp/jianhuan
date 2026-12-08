@@ -1,6 +1,9 @@
 schema_list:
   - schema: jianhuan_pinyin
   - schema: jianhuan_double_pinyin
+  - schema: jianhuan_double_xiaohe
+  - schema: jianhuan_double_ziranma
+  - schema: jianhuan_double_jiajia
 
 menu:
   page_size: 5

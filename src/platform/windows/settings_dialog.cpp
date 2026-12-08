@@ -22,6 +22,14 @@ constexpr int kIdFuzzyNl = 114;
 constexpr int kIdFuzzyEng = 115;
 constexpr int kIdFuzzyIng = 116;
 constexpr int kIdFuzzyAng = 117;
+constexpr int kIdTrad = 118;
+constexpr int kIdFontFamily = 119;
+constexpr int kIdComment = 120;
+const char* kSchemaIds[] = {"jianhuan_pinyin",      "jianhuan_double_pinyin", "jianhuan_double_xiaohe",
+                            "jianhuan_double_ziranma", "jianhuan_double_jiajia"};
+const wchar_t* kSchemaNames[] = {L"全拼",          L"双拼（微软）",   L"双拼（小鹤）",
+                                 L"双拼（自然码）", L"双拼（拼音加加）"};
+constexpr int kSchemaCount = 5;
 HWND g_schema = nullptr;
 HWND g_page = nullptr;
 HWND g_punct = nullptr;
@@ -37,6 +45,9 @@ HWND g_fnl = nullptr;
 HWND g_feng = nullptr;
 HWND g_fing = nullptr;
 HWND g_fang = nullptr;
+HWND g_trad = nullptr;
+HWND g_fontfamily = nullptr;
+HWND g_comment = nullptr;
 std::string UserDir() {
   wchar_t appdata[MAX_PATH] = {};
   GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
@@ -45,7 +56,11 @@ std::string UserDir() {
 void LoadControls() {
   jianhuan::Settings settings;
   jianhuan::load_settings(UserDir(), settings);
-  SendMessageW(g_schema, CB_SETCURSEL, settings.schema_id == "jianhuan_double_pinyin" ? 1 : 0, 0);
+  int schemaIndex = 0;
+  for (int i = 0; i < kSchemaCount; i++) {
+    if (settings.schema_id == kSchemaIds[i]) { schemaIndex = i; break; }
+  }
+  SendMessageW(g_schema, CB_SETCURSEL, schemaIndex, 0);
   SetWindowTextW(g_page, std::to_wstring(settings.page_size).c_str());
   SendMessageW(g_punct, BM_SETCHECK, settings.ascii_punct ? BST_CHECKED : BST_UNCHECKED, 0);
   SendMessageW(g_full, BM_SETCHECK, settings.full_shape ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -60,11 +75,15 @@ void LoadControls() {
   SendMessageW(g_feng, BM_SETCHECK, settings.fuzzy_eng ? BST_CHECKED : BST_UNCHECKED, 0);
   SendMessageW(g_fing, BM_SETCHECK, settings.fuzzy_ing ? BST_CHECKED : BST_UNCHECKED, 0);
   SendMessageW(g_fang, BM_SETCHECK, settings.fuzzy_ang ? BST_CHECKED : BST_UNCHECKED, 0);
+  SendMessageW(g_trad, BM_SETCHECK, settings.output_traditional ? BST_CHECKED : BST_UNCHECKED, 0);
+  SetWindowTextW(g_fontfamily, std::wstring(settings.font_family.begin(), settings.font_family.end()).c_str());
+  SendMessageW(g_comment, BM_SETCHECK, settings.show_comment ? BST_CHECKED : BST_UNCHECKED, 0);
 }
 void SaveControls() {
   jianhuan::Settings settings;
   jianhuan::load_settings(UserDir(), settings);
-  settings.schema_id = SendMessageW(g_schema, CB_GETCURSEL, 0, 0) == 1 ? "jianhuan_double_pinyin" : "jianhuan_pinyin";
+  const int schemaSel = static_cast<int>(SendMessageW(g_schema, CB_GETCURSEL, 0, 0));
+  settings.schema_id = kSchemaIds[schemaSel >= 0 && schemaSel < kSchemaCount ? schemaSel : 0];
   wchar_t buffer[16] = {};
   GetWindowTextW(g_page, buffer, 16);
   const int page = _wtoi(buffer);
@@ -84,8 +103,22 @@ void SaveControls() {
   settings.fuzzy_eng = SendMessageW(g_feng, BM_GETCHECK, 0, 0) == BST_CHECKED;
   settings.fuzzy_ing = SendMessageW(g_fing, BM_GETCHECK, 0, 0) == BST_CHECKED;
   settings.fuzzy_ang = SendMessageW(g_fang, BM_GETCHECK, 0, 0) == BST_CHECKED;
+  settings.output_traditional = SendMessageW(g_trad, BM_GETCHECK, 0, 0) == BST_CHECKED;
+  wchar_t familyBuffer[64] = {};
+  GetWindowTextW(g_fontfamily, familyBuffer, 64);
+  if (familyBuffer[0]) {
+    const int len = WideCharToMultiByte(CP_UTF8, 0, familyBuffer, -1, nullptr, 0, nullptr, nullptr);
+    std::string family(len > 0 ? len : 0, '\0');
+    if (len > 0) {
+      WideCharToMultiByte(CP_UTF8, 0, familyBuffer, -1, family.data(), len, nullptr, nullptr);
+      family.resize(len - 1);
+    }
+    settings.font_family = family;
+  }
+  settings.show_comment = SendMessageW(g_comment, BM_GETCHECK, 0, 0) == BST_CHECKED;
   jianhuan::save_settings(UserDir(), settings);
-  MessageBoxW(nullptr, L"设置已保存。\n重新切换输入法或重启应用后生效。", L"简焕设置", MB_OK | MB_ICONINFORMATION);
+  PostMessageW(HWND_BROADCAST, RegisterWindowMessageW(L"JianhuanSettingsChanged"), 0, 0);
+  MessageBoxW(nullptr, L"设置已保存，即时生效。", L"简焕设置", MB_OK | MB_ICONINFORMATION);
 }
 LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
   switch (message) {
@@ -120,7 +153,7 @@ int wmain() {
   RegisterClassW(&wc);
   HWND hwnd = CreateWindowExW(0, L"JianhuanSettings", L"简焕输入法 设置",
                               WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
-                              0, 0, 420, 470, nullptr, nullptr, wc.hInstance, nullptr);
+                              0, 0, 420, 500, nullptr, nullptr, wc.hInstance, nullptr);
   HICON app_icon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1));
   SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(app_icon));
   SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(app_icon));
@@ -136,8 +169,9 @@ int wmain() {
   label(L"输入方案：", 20, 20, 90, 22);
   g_schema = CreateWindowExW(0, L"COMBOBOX", nullptr, WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST,
                              110, 18, 260, 120, hwnd, reinterpret_cast<HMENU>(kIdSchema), wc.hInstance, nullptr);
-  SendMessageW(g_schema, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"全拼"));
-  SendMessageW(g_schema, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"双拼"));
+  for (int i = 0; i < kSchemaCount; i++) {
+    SendMessageW(g_schema, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(kSchemaNames[i]));
+  }
   SendMessageW(g_schema, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
   label(L"候选个数：", 20, 60, 90, 22);
   g_page = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", nullptr, WS_CHILD | WS_VISIBLE | ES_NUMBER,
@@ -153,6 +187,10 @@ int wmain() {
   g_font = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", nullptr, WS_CHILD | WS_VISIBLE | ES_NUMBER,
                            110, 166, 80, 24, hwnd, reinterpret_cast<HMENU>(kIdFontSize), wc.hInstance, nullptr);
   SendMessageW(g_font, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  label(L"字体：", 200, 168, 50, 22);
+  g_fontfamily = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", nullptr, WS_CHILD | WS_VISIBLE,
+                                 250, 166, 150, 24, hwnd, reinterpret_cast<HMENU>(kIdFontFamily), wc.hInstance, nullptr);
+  SendMessageW(g_fontfamily, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
   g_vertical = CreateWindowExW(0, L"BUTTON", L"候选竖排", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
                                20, 204, 160, 24, hwnd, reinterpret_cast<HMENU>(kIdVertical), wc.hInstance, nullptr);
   SendMessageW(g_vertical, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
@@ -173,12 +211,14 @@ int wmain() {
   g_feng = CreateWindowExW(0, L"BUTTON", L"en/eng", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 20, 326, 90, 22, hwnd, reinterpret_cast<HMENU>(kIdFuzzyEng), wc.hInstance, nullptr);
   g_fing = CreateWindowExW(0, L"BUTTON", L"in/ing", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 115, 326, 90, 22, hwnd, reinterpret_cast<HMENU>(kIdFuzzyIng), wc.hInstance, nullptr);
   g_fang = CreateWindowExW(0, L"BUTTON", L"an/ang", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 210, 326, 90, 22, hwnd, reinterpret_cast<HMENU>(kIdFuzzyAng), wc.hInstance, nullptr);
-  for (HWND cb : {g_fzh, g_fch, g_fsh, g_fnl, g_feng, g_fing, g_fang}) SendMessageW(cb, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  g_trad = CreateWindowExW(0, L"BUTTON", L"输出繁体字", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 20, 356, 160, 24, hwnd, reinterpret_cast<HMENU>(kIdTrad), wc.hInstance, nullptr);
+  g_comment = CreateWindowExW(0, L"BUTTON", L"显示候选注释", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 200, 356, 180, 24, hwnd, reinterpret_cast<HMENU>(kIdComment), wc.hInstance, nullptr);
+  for (HWND cb : {g_fzh, g_fch, g_fsh, g_fnl, g_feng, g_fing, g_fang, g_trad, g_comment}) SendMessageW(cb, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
   HWND save = CreateWindowExW(0, L"BUTTON", L"保存", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
-                              200, 370, 80, 30, hwnd, reinterpret_cast<HMENU>(kIdSave), wc.hInstance, nullptr);
+                              200, 400, 80, 30, hwnd, reinterpret_cast<HMENU>(kIdSave), wc.hInstance, nullptr);
   SendMessageW(save, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
   HWND cancel = CreateWindowExW(0, L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                290, 370, 80, 30, hwnd, reinterpret_cast<HMENU>(kIdCancel), wc.hInstance, nullptr);
+                                290, 400, 80, 30, hwnd, reinterpret_cast<HMENU>(kIdCancel), wc.hInstance, nullptr);
   SendMessageW(cancel, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
   LoadControls();
   RECT rect = {};

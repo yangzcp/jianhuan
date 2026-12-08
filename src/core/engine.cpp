@@ -25,6 +25,7 @@
 namespace jianhuan {
 namespace {
 constexpr double kUserFreqWeight = 2.0;
+constexpr std::int64_t kUserFreqHalfLifeSec = 30 * 24 * 3600;
 constexpr double kNativeBonus = 0.25;
 constexpr double kEmojiBonus = 5.0;
 constexpr double kEnglishExactBonus = 6.0;
@@ -38,6 +39,9 @@ constexpr double kCompletionBonus = 4.0;
 constexpr double kMixedBonus = 20.0;
 constexpr double kTypoBonus = 6.0;
 constexpr double kPredictCoverageBonus = 6.0;
+constexpr double kPartialCoverBonus = 8.0;
+constexpr double kTraditionalPenalty = 3.0;
+constexpr std::size_t kMaxS2tWord = 8;
 constexpr std::size_t kMaxTypoInject = 8;
 constexpr std::size_t kMaxMixedInject = 10;
 constexpr std::size_t kMaxVariants = 80;
@@ -74,6 +78,10 @@ struct Engine::Impl {
     std::vector<std::string> mixed_injected;
     std::string pending_commit;
   };
+  struct UserFreqEntry {
+    double weight = 0;
+    std::int64_t epoch = 0;
+  };
   RimeApi* api = nullptr;
   std::mutex mutex;
   bool initialized = false;
@@ -82,11 +90,15 @@ struct Engine::Impl {
   std::unordered_map<std::string, int> predict_len;
   bool predict_loaded = false;
   std::unordered_map<std::string, double> freq;
-  std::unordered_map<std::string, std::uint32_t> user_freq;
+  std::unordered_map<std::string, UserFreqEntry> user_freq;
   std::string user_freq_path;
   std::unordered_map<std::string, std::string> code;
   std::unordered_map<std::string, std::string> revcode;
   std::unordered_set<std::string> syllables;
+  std::unordered_set<char32_t> traditional;
+  std::unordered_map<std::string, std::string> leadingChar;
+  std::unordered_map<std::string, std::string> s2t;
+  bool output_traditional = false;
   std::unordered_set<std::string> english;
   int page_size = kDefaultPageSize;
   bool fuzzy = true;
@@ -168,6 +180,42 @@ void LoadSyllables(Engine::Impl* impl, const std::string& path) {
     if (!line.empty()) impl->syllables.insert(line);
   }
 }
+void BuildLeadingChar(Engine::Impl* impl) {
+  for (const auto& [text, code] : impl->code) {
+    if (impl->syllables.count(code) == 0) continue;
+    const auto cur = impl->leadingChar.find(code);
+    const auto fit = impl->freq.find(text);
+    const double freq = fit != impl->freq.end() ? fit->second : 0.0;
+    if (cur == impl->leadingChar.end()) {
+      impl->leadingChar[code] = text;
+    } else {
+      const auto cit = impl->freq.find(cur->second);
+      const double curFreq = cit != impl->freq.end() ? cit->second : 0.0;
+      if (freq > curFreq) impl->leadingChar[code] = text;
+    }
+  }
+}
+
+void LoadTraditional(Engine::Impl* impl, const std::string& path) {
+  std::ifstream file(path);
+  if (!file.is_open()) return;
+  std::string line;
+  while (std::getline(file, line)) {
+    const std::u32string points = text_utils::DecodeUtf8(line);
+    if (points.size() == 1) impl->traditional.insert(points[0]);
+  }
+}
+void LoadS2T(Engine::Impl* impl, const std::string& path) {
+  std::ifstream file(path);
+  if (!file.is_open()) return;
+  std::string line;
+  while (std::getline(file, line)) {
+    const auto tab = line.find('\t');
+    if (tab == std::string::npos) continue;
+    impl->s2t[line.substr(0, tab)] = line.substr(tab + 1);
+  }
+}
+
 void LoadEnglish(Engine::Impl* impl, const std::string& path) {
   std::ifstream file(path);
   if (!file.is_open()) return;
@@ -179,22 +227,43 @@ void LoadEnglish(Engine::Impl* impl, const std::string& path) {
     if (word.size() >= 2) impl->english.insert(word);
   }
 }
+double DecayedUserFreq(const Engine::Impl::UserFreqEntry& entry, std::int64_t now) {
+  const std::int64_t age = now > entry.epoch ? now - entry.epoch : 0;
+  return entry.weight * std::pow(0.5, static_cast<double>(age) / kUserFreqHalfLifeSec);
+}
 void LoadUserFreq(Engine::Impl* impl, const std::string& path) {
   impl->user_freq_path = path;
   std::ifstream file(path);
   if (!file.is_open()) return;
+  const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
   std::string line;
   while (std::getline(file, line)) {
-    if (!line.empty()) impl->user_freq[line]++;
+    if (line.empty()) continue;
+    const auto t1 = line.find('\t');
+    if (t1 == std::string::npos) {
+      auto& entry = impl->user_freq[line];
+      entry.weight += 1.0;
+      entry.epoch = now;
+      continue;
+    }
+    const auto t2 = line.find('\t', t1 + 1);
+    const std::string text = line.substr(0, t1);
+    Engine::Impl::UserFreqEntry entry;
+    entry.weight = std::stod(line.substr(t1 + 1, t2 == std::string::npos ? std::string::npos : t2 - t1 - 1));
+    entry.epoch = t2 == std::string::npos ? now : std::stoll(line.substr(t2 + 1));
+    impl->user_freq[text] = entry;
   }
 }
 void RecordUserFreq(Engine::Impl* impl, const std::string& text) {
   if (text.empty() || impl->user_freq_path.empty()) return;
   const std::u32string points = text_utils::DecodeUtf8(text);
   if (!points.empty()) impl->last_char = points.back();
-  impl->user_freq[text]++;
+  const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
+  auto& entry = impl->user_freq[text];
+  entry.weight = DecayedUserFreq(entry, now) + 1.0;
+  entry.epoch = now;
   std::ofstream file(impl->user_freq_path, std::ios::app);
-  if (file.is_open()) file << text << "\n";
+  if (file.is_open()) file << text << "\t" << entry.weight << "\t" << entry.epoch << "\n";
 }
 void LoadLm(Engine::Impl* impl, const std::string& path) {
   std::ifstream file(path);
@@ -320,13 +389,15 @@ void InjectTypoCorrections(Engine::Impl* impl, Context& context, const std::stri
     return;
   }
   bool fuzzyOnly = impl->syllables.count(input) > 0;
+  std::vector<std::string> fullVariants;
   if (!fuzzyOnly && text_utils::IsValidSyllableSequence(impl->syllables, input)) {
     const auto kit = impl->revcode.find(input);
     if (kit != impl->revcode.end()) {
       const auto kif = impl->freq.find(kit->second);
       const double knownFreq = kif != impl->freq.end() ? kif->second : 0.0;
       double bestTarget = 0.0;
-      for (const auto& variant : BuildTypoFuzzyVariants(input, false, impl->fuzzyFlags)) {
+      fullVariants = BuildTypoFuzzyVariants(input, false, impl->fuzzyFlags);
+      for (const auto& variant : fullVariants) {
         const auto rit = impl->revcode.find(variant);
         if (rit == impl->revcode.end()) continue;
         const auto fit = impl->freq.find(rit->second);
@@ -335,8 +406,12 @@ void InjectTypoCorrections(Engine::Impl* impl, Context& context, const std::stri
       fuzzyOnly = knownFreq >= bestTarget;
     }
   }
+  const std::vector<std::string> variants =
+      fuzzyOnly ? BuildTypoFuzzyVariants(input, true, impl->fuzzyFlags)
+                : (fullVariants.empty() ? BuildTypoFuzzyVariants(input, false, impl->fuzzyFlags)
+                                        : fullVariants);
   std::vector<std::pair<std::string, double>> hits;
-  for (const auto& variant : BuildTypoFuzzyVariants(input, fuzzyOnly, impl->fuzzyFlags)) {
+  for (const auto& variant : variants) {
     const auto rit = impl->revcode.find(variant);
     if (rit == impl->revcode.end()) continue;
     const auto fit = impl->freq.find(rit->second);
@@ -395,11 +470,21 @@ double ComputeCandidateScore(Engine::Impl* impl, const std::string& text, bool n
   const double freq = fit != impl->freq.end() ? fit->second : 0.0;
   double score = std::log10(freq + 1.0);
   const auto ufit = impl->user_freq.find(text);
-  if (ufit != impl->user_freq.end()) score += kUserFreqWeight * std::log10(ufit->second + 1.0);
+  if (ufit != impl->user_freq.end()) {
+    const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
+    score += kUserFreqWeight * std::log10(DecayedUserFreq(ufit->second, now) + 1.0);
+  }
   if (native) score += kNativeBonus;
   for (unsigned char ch : text) {
     if (ch >= 0xF0) {
       score += kEmojiBonus;
+      break;
+    }
+  }
+  const std::u32string points = text_utils::DecodeUtf8(text);
+  for (char32_t point : points) {
+    if (impl->traditional.count(point)) {
+      score -= kTraditionalPenalty;
       break;
     }
   }
@@ -427,6 +512,11 @@ double ComputeCandidateScore(Engine::Impl* impl, const std::string& text, bool n
     const bool inBucket = b != impl->predict.end() && ContainsString(b->second, text);
     if (!prefix && !inBucket) score -= kStrayPenalty;
   }
+  if (allowPreview && native && hasCode && code.size() < input.size() &&
+      input.compare(0, code.size(), code) == 0 &&
+      impl->predict.find(input) == impl->predict.end()) {
+    score += kPartialCoverBonus;
+  }
   if (freq > 0.0 && hasCode) {
     if (code == input) {
       score += kExactWordBonus;
@@ -436,9 +526,7 @@ double ComputeCandidateScore(Engine::Impl* impl, const std::string& text, bool n
   }
   if (ContainsString(mixedInjected, text)) score += kMixedBonus;
   if (ContainsString(vmodeInjected, text)) score += kVModeBonus;
-  if (allowPreview && !fullPreview.empty() && text == fullPreview) score += kExactWordBonus;
   if (impl->last_char != 0 && !text.empty()) {
-    const std::u32string points = text_utils::DecodeUtf8(text);
     const auto bit = impl->bi.find((static_cast<std::uint64_t>(impl->last_char) << 32) | points[0]);
     const auto uit = impl->uni.find(impl->last_char);
     const double num = (bit != impl->bi.end() ? bit->second : 0) + 1.0;
@@ -467,6 +555,7 @@ void RankAndTruncate(Engine::Impl* impl, Context& context, int nativeCount, int 
   std::vector<int> order(total);
   for (int i = 0; i < total; ++i) order[i] = i;
   std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return scores[a] > scores[b]; });
+  const std::vector<int> fullOrder = order;
   std::vector<Candidate> ranked;
   ranked.reserve(total);
   for (int idx : order) ranked.push_back(context.candidates[idx]);
@@ -475,6 +564,38 @@ void RankAndTruncate(Engine::Impl* impl, Context& context, int nativeCount, int 
   if (static_cast<int>(ranked.size()) > page) {
     ranked.resize(page);
     order.resize(page);
+  }
+  const bool multiSyllable = input.size() >= 2 && impl->syllables.count(input) == 0;
+  if (multiSyllable && page >= 2) {
+    std::string firstSyllable;
+    for (std::size_t len = std::min<std::size_t>(6, input.size()); len >= 1; len--) {
+      if (impl->syllables.count(input.substr(0, len))) {
+        firstSyllable = input.substr(0, len);
+        break;
+      }
+    }
+    const auto isLeadingChar = [&](int idx) {
+      if (firstSyllable.empty()) return false;
+      const auto cit = impl->code.find(context.candidates[idx].text);
+      return cit != impl->code.end() && cit->second == firstSyllable;
+    };
+    bool hasLeading = false;
+    for (int idx : order) {
+      if (isLeadingChar(idx)) { hasLeading = true; break; }
+    }
+    if (!hasLeading) {
+      for (int idx : fullOrder) {
+        if (isLeadingChar(idx)) {
+          ranked.insert(ranked.begin() + 1, context.candidates[idx]);
+          order.insert(order.begin() + 1, idx);
+          if (static_cast<int>(ranked.size()) > page) {
+            ranked.pop_back();
+            order.pop_back();
+          }
+          break;
+        }
+      }
+    }
   }
   int displayedHighlight = 0;
   if (preserveHighlight) {
@@ -488,6 +609,62 @@ void RankAndTruncate(Engine::Impl* impl, Context& context, int nativeCount, int 
   context.highlighted = displayedHighlight;
   context.candidates = std::move(ranked);
   orderOut = std::move(order);
+}
+std::string EdgeChar(const std::string& text, bool first) {
+  if (text.empty()) return {};
+  if (first) {
+    std::size_t end = 1;
+    while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) end++;
+    return text.substr(0, end);
+  }
+  std::size_t start = text.size() - 1;
+  while (start > 0 && (static_cast<unsigned char>(text[start]) & 0xC0) == 0x80) start--;
+  return text.substr(start);
+}
+void ApplyPrefs(Engine::Impl* impl, const Settings& prefs) {
+  impl->page_size = prefs.page_size > 0 ? prefs.page_size : kDefaultPageSize;
+  impl->fuzzy = prefs.fuzzy;
+  impl->fuzzyFlags.zh = prefs.fuzzy_zh;
+  impl->fuzzyFlags.ch = prefs.fuzzy_ch;
+  impl->fuzzyFlags.sh = prefs.fuzzy_sh;
+  impl->fuzzyFlags.nl = prefs.fuzzy_nl;
+  impl->fuzzyFlags.eng = prefs.fuzzy_eng;
+  impl->fuzzyFlags.ing = prefs.fuzzy_ing;
+  impl->fuzzyFlags.ang = prefs.fuzzy_ang;
+  if (!prefs.fuzzy) {
+    impl->fuzzyFlags = FuzzyFlags{false, false, false, false, false, false, false};
+  }
+  impl->output_traditional = prefs.output_traditional;
+}
+std::string ToTraditional(Engine::Impl* impl, const std::string& text) {
+  if (!impl->output_traditional || impl->s2t.empty()) return text;
+  std::vector<std::size_t> off;
+  for (std::size_t i = 0; i < text.size();) {
+    off.push_back(i);
+    const unsigned char lead = static_cast<unsigned char>(text[i]);
+    i += lead < 0x80 ? 1 : (lead & 0xE0) == 0xC0 ? 2 : (lead & 0xF0) == 0xE0 ? 3 : 4;
+  }
+  off.push_back(text.size());
+  const std::size_t n = off.size() - 1;
+  std::string out;
+  std::size_t i = 0;
+  while (i < n) {
+    bool matched = false;
+    for (std::size_t j = std::min(n, i + kMaxS2tWord); j > i; j--) {
+      const auto it = impl->s2t.find(text.substr(off[i], off[j] - off[i]));
+      if (it != impl->s2t.end()) {
+        out += it->second;
+        i = j;
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      out += text.substr(off[i], off[i + 1] - off[i]);
+      i++;
+    }
+  }
+  return out;
 }
 }  // namespace
 Engine& Engine::instance() {
@@ -526,21 +703,11 @@ bool Engine::initialize(const std::string& shared_data_dir, const std::string& u
   LoadRevCode(impl_, (shared / "jianhuan_revcode.txt").string());
   LoadSyllables(impl_, (shared / "jianhuan_syllables.txt").string());
   LoadEnglish(impl_, (shared / "jianhuan_english.dict.yaml").string());
+  LoadTraditional(impl_, (shared / "jianhuan_traditional.txt").string());
+  LoadS2T(impl_, (shared / "jianhuan_s2t.txt").string());
+  BuildLeadingChar(impl_);
   Settings prefs;
-  if (load_settings(user_data_dir, prefs)) {
-    impl_->page_size = prefs.page_size > 0 ? prefs.page_size : kDefaultPageSize;
-    impl_->fuzzy = prefs.fuzzy;
-    impl_->fuzzyFlags.zh = prefs.fuzzy_zh;
-    impl_->fuzzyFlags.ch = prefs.fuzzy_ch;
-    impl_->fuzzyFlags.sh = prefs.fuzzy_sh;
-    impl_->fuzzyFlags.nl = prefs.fuzzy_nl;
-    impl_->fuzzyFlags.eng = prefs.fuzzy_eng;
-    impl_->fuzzyFlags.ing = prefs.fuzzy_ing;
-    impl_->fuzzyFlags.ang = prefs.fuzzy_ang;
-    if (!prefs.fuzzy) {
-      impl_->fuzzyFlags = FuzzyFlags{false, false, false, false, false, false, false};
-    }
-  }
+  if (load_settings(user_data_dir, prefs)) ApplyPrefs(impl_, prefs);
   LoadLm(impl_, (shared / "jianhuan_lm.txt").string());
   LoadUserFreq(impl_, (std::filesystem::path(user_data_dir) / "jianhuan_user_freq.txt").string());
   RimeApi* api = rime_get_api();
@@ -573,6 +740,17 @@ bool Engine::initialize(const std::string& shared_data_dir, const std::string& u
 }
 std::string Engine::user_data_dir() const {
   return impl_ ? impl_->user_data_dir : std::string{};
+}
+void Engine::reload_settings() {
+  if (!initialized()) return;
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  Settings prefs;
+  if (load_settings(impl_->user_data_dir, prefs)) ApplyPrefs(impl_, prefs);
+}
+void Engine::set_output_traditional(bool value) {
+  if (!initialized()) return;
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->output_traditional = value;
 }
 void Engine::shutdown() {
   if (!impl_) return;
@@ -612,6 +790,7 @@ bool Engine::get_commit(std::uint64_t session, std::string& text) {
     text = pending;
     pending.clear();
     RecordUserFreq(impl_, text);
+    text = ToTraditional(impl_, text);
     return true;
   }
   RimeCommit commit = {};
@@ -620,6 +799,7 @@ bool Engine::get_commit(std::uint64_t session, std::string& text) {
   if (commit.text) text = commit.text;
   impl_->api->free_commit(&commit);
   RecordUserFreq(impl_, text);
+  text = ToTraditional(impl_, text);
   return true;
 }
 bool Engine::get_context(std::uint64_t session, Context& context) {
@@ -639,17 +819,17 @@ bool Engine::get_context(std::uint64_t session, Context& context) {
     context.candidates.push_back({candidate.text ? candidate.text : "",
                                   candidate.comment ? candidate.comment : ""});
   }
-  const int nativeCount = static_cast<int>(context.candidates.size());
-  const int nativeHighlighted = context.highlighted;
-  const bool preserveHighlight = impl_->navigate;
-  impl_->navigate = false;
+  const char* raw = impl_->api->get_input(static_cast<RimeSessionId>(session));
+  const std::string input = raw ? raw : "";
+  const bool allowPreview = text_utils::IsValidSyllableSequence(impl_->syllables, input);
   std::string fullPreview;
   if (RIME_STRUCT_HAS_MEMBER(ctx, ctx.commit_text_preview) && ctx.commit_text_preview) {
     fullPreview = ctx.commit_text_preview;
   }
-  const char* raw = impl_->api->get_input(static_cast<RimeSessionId>(session));
-  const std::string input = raw ? raw : "";
-  const bool allowPreview = false;
+  const int nativeCount = static_cast<int>(context.candidates.size());
+  const int nativeHighlighted = context.highlighted;
+  const bool preserveHighlight = impl_->navigate;
+  impl_->navigate = false;
   std::vector<std::string> injected;
   std::vector<std::string> typoInjected;
   std::vector<std::string> mixedInjected;
@@ -663,6 +843,18 @@ bool Engine::get_context(std::uint64_t session, Context& context) {
       context.candidates.push_back({text, ""});
       injected.push_back(text);
       vmodeInjected.push_back(text);
+    }
+  }
+  if (input.size() >= 2 && impl_->syllables.count(input) == 0) {
+    std::string firstSyllable;
+    for (std::size_t len = std::min<std::size_t>(6, input.size()); len >= 1; len--) {
+      if (impl_->syllables.count(input.substr(0, len))) { firstSyllable = input.substr(0, len); break; }
+    }
+    const auto lit = impl_->leadingChar.find(firstSyllable);
+    if (!firstSyllable.empty() && lit != impl_->leadingChar.end() &&
+        !ContainsText(context.candidates, lit->second)) {
+      context.candidates.push_back({lit->second, ""});
+      injected.push_back(lit->second);
     }
   }
   std::vector<int> order;
@@ -734,14 +926,29 @@ bool Engine::select_candidate_on_current_page(std::uint64_t session, std::size_t
         composing = status.is_composing != False;
         impl_->api->free_status(&status);
       }
-      if (!composing) {
-        for (char c : prior.substr(cit->second.size())) {
-          impl_->api->process_key(static_cast<RimeSessionId>(session), static_cast<unsigned char>(c), 0);
-        }
+      if (composing) {
+        impl_->rank[session].pending_commit = selected;
+        impl_->api->clear_composition(static_cast<RimeSessionId>(session));
+      }
+      for (char c : prior.substr(cit->second.size())) {
+        impl_->api->process_key(static_cast<RimeSessionId>(session), static_cast<unsigned char>(c), 0);
       }
     }
   }
   return ok;
+}
+bool Engine::commit_edge_char(std::uint64_t session, bool first) {
+  if (!initialized() || session == 0) return false;
+  Context ctx;
+  if (!get_context(session, ctx) || ctx.candidates.empty()) return false;
+  int hi = ctx.highlighted < 0 ? 0 : ctx.highlighted;
+  if (hi >= static_cast<int>(ctx.candidates.size())) hi = 0;
+  const std::string edge = EdgeChar(ctx.candidates[hi].text, first);
+  if (edge.empty()) return false;
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->rank[session].pending_commit = edge;
+  impl_->api->clear_composition(static_cast<RimeSessionId>(session));
+  return true;
 }
 void Engine::set_navigate(bool value) {
   if (impl_) impl_->navigate = value;

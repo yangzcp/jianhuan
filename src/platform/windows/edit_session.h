@@ -10,6 +10,7 @@ class JianhuanEditSession : public ITfEditSession {
   JianhuanEditSession(const JianhuanEditSession&) = delete;
   JianhuanEditSession& operator=(const JianhuanEditSession&) = delete;
   JianhuanEditSession(JianhuanTextService* service, ITfContext* context, WPARAM wparam, LPARAM lparam);
+  JianhuanEditSession(JianhuanTextService* service, ITfContext* context, int select_index);
 
   STDMETHODIMP QueryInterface(REFIID riid, void** object) override;
   STDMETHODIMP_(ULONG) AddRef() override;
@@ -23,4 +24,5 @@ class JianhuanEditSession : public ITfEditSession {
   ITfContext* context_;
   WPARAM wparam_;
   LPARAM lparam_;
+  int select_index_ = -1;
 };

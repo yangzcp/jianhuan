@@ -28,7 +28,7 @@ int wmain() {
   const std::vector<std::string> items = {"我感觉", "我感觉好", "我感觉冷", "我感觉热", "我感觉累", "woganj"};
   window.Show(200, 200, items, 0);
   const DWORD start = GetTickCount();
-  while (GetTickCount() - start < 800) {
+  while (GetTickCount() - start < 600) {
     MSG msg = {};
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
       TranslateMessage(&msg);
@@ -37,6 +37,17 @@ int wmain() {
     Sleep(10);
   }
   Capture(190, 190, 760, 90, L"build\\skin_predict.png");
+  window.Show(200, 320, items, 1, 1, false);
+  const DWORD start2 = GetTickCount();
+  while (GetTickCount() - start2 < 600) {
+    MSG msg = {};
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+    Sleep(10);
+  }
+  Capture(190, 310, 760, 110, L"build\\skin_footer.png");
   window.Hide();
   Gdiplus::GdiplusShutdown(token);
   CoUninitialize();

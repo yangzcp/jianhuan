@@ -3,29 +3,73 @@ const path = require("path");
 
 const root = path.resolve(__dirname, "..");
 const dictPath = path.join(root, "data", "pinyin_simp.dict.yaml");
-const outPath = path.join(root, "data", "jianhuan_double_pinyin.schema.yaml");
 
-const initialKeys = { zh: "v", ch: "i", sh: "u" };
+// Key maps transcribed from the public double-pinyin layout reference (ulpb.app).
+// Factual key assignments; dictionary remains Apache-2.0 rime-pinyin-simp.
+const SCHEMES = {
+  microsoft: {
+    id: "jianhuan_double_pinyin", name: "双拼（微软）", zero: "o",
+    initials: { zh: "v", ch: "i", sh: "u" },
+    finals: {
+      a: "a", o: "o", e: "e", i: "i", u: "u", v: "y",
+      ai: "l", ei: "z", ui: "v", ao: "k", ou: "b", iu: "q", ie: "x", ve: "t", er: "r",
+      an: "j", en: "f", in: "n", un: "p", vn: "p",
+      ang: "h", eng: "g", ing: ";", ong: "s", iong: "s",
+      ia: "w", ua: "w", iao: "c", uai: "y", ian: "m", uan: "r", iang: "d", uang: "d",
+      ue: "t", uo: "o",
+    },
+  },
+  xiaohe: {
+    id: "jianhuan_double_xiaohe", name: "双拼（小鹤）", zero: "double2",
+    initials: { zh: "v", ch: "i", sh: "u" },
+    finals: {
+      a: "a", o: "o", e: "e", i: "i", u: "u", v: "v",
+      ai: "d", ei: "w", ui: "v", ao: "c", ou: "z", iu: "q", ie: "p", ve: "t", er: "r",
+      an: "j", en: "f", in: "b", un: "y", vn: "y",
+      ang: "h", eng: "g", ing: "k", ong: "s", iong: "s",
+      ia: "x", ua: "x", iao: "n", uai: "k", ian: "m", uan: "r", iang: "l", uang: "l",
+      ue: "t", uo: "o",
+    },
+  },
+  ziranma: {
+    id: "jianhuan_double_ziranma", name: "双拼（自然码）", zero: "double2",
+    initials: { zh: "v", ch: "i", sh: "u" },
+    finals: {
+      a: "a", o: "o", e: "e", i: "i", u: "u", v: "v",
+      ai: "l", ei: "z", ui: "v", ao: "k", ou: "b", iu: "q", ie: "x", ve: "t", er: "r",
+      an: "j", en: "f", in: "n", un: "p", vn: "p",
+      ang: "h", eng: "g", ing: "y", ong: "s", iong: "s",
+      ia: "w", ua: "w", iao: "c", uai: "y", ian: "m", uan: "r", iang: "d", uang: "d",
+      ue: "t", uo: "o",
+    },
+  },
+  jiajia: {
+    id: "jianhuan_double_jiajia", name: "双拼（拼音加加）", zero: "jiajia",
+    initials: { zh: "v", ch: "u", sh: "i" },
+    finals: {
+      a: "a", o: "o", e: "e", i: "i", u: "u", v: "v",
+      ai: "s", ei: "w", ui: "v", ao: "d", ou: "p", iu: "n", ie: "m", ve: "x", er: "q",
+      an: "f", en: "r", in: "l", un: "z", vn: "z",
+      ang: "g", eng: "t", ing: "q", ong: "y", iong: "y",
+      ia: "b", ua: "b", iao: "k", uai: "x", ian: "j", uan: "c", iang: "h", uang: "h",
+      ue: "x", uo: "o",
+    },
+  },
+  // 智能ABC / 紫光 use vowel-letter initials (a/e/v, u/a/i) that collide with the
+  // rime speller's full-pinyin segmentation; deferred until algebra conflict resolved.
+};
+
 const singleInitials = new Set("bpmfdtnlgkhjqxrzcsyw".split(""));
-const finalKeys = {
-  a: "a", o: "o", e: "e", i: "i", u: "u", v: "y",
-  ai: "l", ei: "z", ui: "v", ao: "k", ou: "b", iu: "q", ie: "x", ve: "t", er: "r",
-  an: "j", en: "f", in: "n", un: "p", vn: "p",
-  ang: "h", eng: "g", ing: ";", ong: "s", iong: "s",
-  ia: "w", ua: "w", iao: "c", uai: "y", ian: "m", uan: "r", iang: "d", uang: "d",
-  ue: "t", uo: "o",
-};
-const ywFinalKeys = {
-  yi: "i", ya: "w", ye: "x", yao: "c", you: "q", yan: "m", yin: "n", yang: "d", ying: ";", yong: "s",
-  yu: "y", yue: "t", yuan: "r", yun: "p",
-  wu: "u", wa: "w", wo: "o", wai: "y", wei: "v", wan: "r", wen: "p", wang: "d", weng: "g",
-};
 const zeroFinals = new Set(["a", "o", "e", "ai", "ei", "ao", "ou", "an", "en", "ang", "eng", "er"]);
+const ywFinal = {
+  yi: "i", ya: "ia", ye: "ie", yao: "iao", you: "iu", yan: "ian", yin: "in", yang: "iang",
+  ying: "ing", yong: "iong", yu: "v", yue: "ve", yuan: "uan", yun: "un",
+  wu: "u", wa: "ua", wo: "uo", wai: "uai", wei: "ui", wan: "uan", wen: "un", weng: "eng",
+};
 
-function doubleCode(syllable) {
-  if (ywFinalKeys[syllable]) {
-    return syllable[0] + ywFinalKeys[syllable];
-  }
+function doubleCode(syllable, scheme) {
+  const F = scheme.finals;
+  if (ywFinal[syllable]) return syllable[0] + F[ywFinal[syllable]];
   let initial = "";
   let rest = syllable;
   if (syllable.startsWith("zh") || syllable.startsWith("ch") || syllable.startsWith("sh")) {
@@ -37,15 +81,23 @@ function doubleCode(syllable) {
   }
   if (!initial) {
     if (!zeroFinals.has(rest)) return null;
-    const key = finalKeys[rest];
-    return key ? "o" + key : null;
+    if (scheme.zero === "double2") {
+      if (rest.length === 1) return rest + rest;
+      if (rest.length === 2) return rest;
+      return rest[0] + F[rest];
+    }
+    if (scheme.zero === "jiajia") {
+      if (rest.length === 1) return rest + rest;
+      return rest[0] + F[rest];
+    }
+    return "o" + F[rest];
   }
   if ("jqx".includes(initial)) {
     if (rest === "u") rest = "v";
     else if (rest === "ue") rest = "ve";
   }
-  const initialKey = initialKeys[initial] || initial;
-  const finalKey = finalKeys[rest];
+  const initialKey = scheme.initials[initial] || initial;
+  const finalKey = F[rest];
   return finalKey ? initialKey + finalKey : null;
 }
 
@@ -54,33 +106,31 @@ const body = text.split("...")[1] || "";
 const syllables = new Set();
 for (const line of body.split(/\r?\n/)) {
   const parts = line.split("\t");
-  if (parts.length >= 2 && /^[a-z]+$/.test(parts[1])) {
-    syllables.add(parts[1]);
-  }
+  if (parts.length >= 2 && /^[a-z]+$/.test(parts[1])) syllables.add(parts[1]);
 }
 
-const rules = [];
-const unmapped = [];
-for (const syllable of [...syllables].sort()) {
-  if (["hm", "m", "n", "ng"].includes(syllable)) continue;
-  const code = doubleCode(syllable);
-  if (!code) {
-    unmapped.push(syllable);
-    continue;
+for (const [key, scheme] of Object.entries(SCHEMES)) {
+  const rules = [];
+  const unmapped = [];
+  const usedKeys = new Set();
+  for (const syllable of [...syllables].sort()) {
+    if (["hm", "m", "n", "ng"].includes(syllable)) continue;
+    const code = doubleCode(syllable, scheme);
+    if (!code) { unmapped.push(syllable); continue; }
+    for (const ch of code) usedKeys.add(ch);
+    rules.push(`    - derive/^${syllable}$/${code}/`);
   }
-  rules.push(`    - derive/^${syllable}$/${code}/`);
-}
-
-const schema = `# Independent Microsoft-style double pinyin mapping generated by tools/generate_double_pinyin.js.
-# Dictionary: rime-pinyin-simp (Apache-2.0). No GPL rime-double-pinyin files are used.
+  const alphabet = [...usedKeys].sort().join("");
+  const schema = `# Independent ${key} double pinyin mapping generated by tools/generate_double_pinyin.js.
+# Key layout transcribed from public reference (ulpb.app); dictionary Apache-2.0 pinyin_simp.
 schema:
-  schema_id: jianhuan_double_pinyin
-  name: 双拼
+  schema_id: ${scheme.id}
+  name: ${scheme.name}
   version: "0.1"
   author:
     - Jianhuan
   description: |
-    Microsoft-style double pinyin using the Apache-2.0 pinyin_simp dictionary.
+    ${scheme.name} double pinyin using the Apache-2.0 pinyin_simp dictionary.
 
 switches:
   - name: ascii_mode
@@ -112,7 +162,7 @@ engine:
     - script_translator
 
 speller:
-  alphabet: zyxwvutsrqponmlkjihgfedcba;
+  alphabet: ${alphabet}
   delimiter: " '"
   algebra:
     - erase/^hm$/
@@ -147,10 +197,8 @@ recognizer:
   patterns:
     punct: "^/([0-9]+[a-z]*|[a-z]+)$"
 `;
-
-fs.writeFileSync(outPath, schema);
-console.log(`generated ${outPath}`);
-console.log(`syllables=${syllables.size} rules=${rules.length} unmapped=${unmapped.length}`);
-if (unmapped.length) {
-  console.log(`unmapped: ${unmapped.join(", ")}`);
+  const outPath = path.join(root, "data", `${scheme.id}.schema.yaml`);
+  fs.writeFileSync(outPath, schema);
+  console.log(`${key}: ${outPath} rules=${rules.length} unmapped=${unmapped.length}`);
+  if (unmapped.length) console.log(`  unmapped: ${unmapped.join(", ")}`);
 }

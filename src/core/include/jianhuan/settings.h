@@ -13,6 +13,8 @@ struct Settings {
   bool ascii_punct = false;
   int page_size = 5;
   int font_size = 22;
+  std::string font_family = "Microsoft YaHei UI";
+  bool show_comment = false;
   bool vertical = false;
   bool fuzzy = true;
   int theme = 0;
@@ -23,6 +25,7 @@ struct Settings {
   bool fuzzy_eng = true;
   bool fuzzy_ing = true;
   bool fuzzy_ang = true;
+  bool output_traditional = false;
   std::map<std::string, bool> app_ascii;
 };
 

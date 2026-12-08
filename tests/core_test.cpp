@@ -55,6 +55,9 @@ int main(int argc, char** argv) {
   CHECK(ShouldEatKeyPolicy(false, false, false, VK_OEM_PLUS, false, false, false, '=') == pass);
   CHECK(ShouldEatKeyPolicy(false, true, true, VK_OEM_PLUS, false, false, false, '=') == eat);
   CHECK(ShouldEatKeyPolicy(false, true, true, VK_OEM_MINUS, false, false, false, '-') == eat);
+  CHECK(ShouldEatKeyPolicy(false, true, false, VK_OEM_4, false, false, false, '[') == eat);
+  CHECK(ShouldEatKeyPolicy(false, false, false, VK_OEM_4, false, false, false, '[') == pass);
+  CHECK(ShouldEatKeyPolicy(false, true, true, VK_OEM_6, false, false, false, ']') == eat);
   CHECK(ShouldEatKeyPolicy(false, false, false, '5', false, false, false, '5') == pass);
   CHECK(ShouldEatKeyPolicy(false, true, false, '5', false, false, false, '5') == eat);
   CHECK(ShouldEatKeyPolicy(false, false, false, VK_F6, false, false, false, 0) == pass);
@@ -139,17 +142,32 @@ int main(int argc, char** argv) {
   };
   type(engine, session, "jianhuan");
   select_char("简");
+  std::string learnedJian;
+  engine.get_commit(session, learnedJian);
   select_char("焕");
-  engine.process_key(session, 0x20, 0);
-  std::string learned;
-  engine.get_commit(session, learned);
-  std::cerr << "learned commit: " << learned << "\n";
+  std::string learnedHuan;
+  engine.get_commit(session, learnedHuan);
+  std::cerr << "learned commit: " << learnedJian << learnedHuan << "\n";
   engine.clear_composition(session);
+  auto has_paged = [&](const std::string& ch) {
+    for (int page = 0; page < 10; ++page) {
+      jianhuan::Context c;
+      if (!engine.get_context(session, c)) return false;
+      for (const auto& cand : c.candidates) {
+        if (cand.text == ch) return true;
+      }
+      if (c.is_last_page) return false;
+      engine.change_page(session, false);
+    }
+    return false;
+  };
   type(engine, session, "jianhuan");
-  if (!engine.get_context(session, context) || !has_candidate(context, "简焕")) {
-    std::cerr << "user dictionary did not learn new phrase; candidates:";
-    for (const auto& candidate : context.candidates) std::cerr << " " << candidate.text;
-    std::cerr << "\n";
+  const bool learnedJianOk = has_paged("简");
+  engine.clear_composition(session);
+  type(engine, session, "huan");
+  const bool learnedHuanOk = has_paged("焕");
+  if (!learnedJianOk || !learnedHuanOk) {
+    std::cerr << "user dictionary did not learn selected chars\n";
     engine.destroy_session(session);
     engine.shutdown();
     return 1;
@@ -248,16 +266,44 @@ int main(int argc, char** argv) {
   }
   engine.clear_composition(session);
 
-  if (!engine.select_schema(session, "jianhuan_double_pinyin")) {
-    std::cerr << "select jianhuan_double_pinyin failed\n";
-    return 1;
-  }
-  type(engine, session, "vs");
-  if (!engine.get_context(session, context) || !has_candidate(context, "中")) {
-    std::cerr << "double pinyin vs did not produce 中\n";
-    return 1;
-  }
+  type(engine, session, "women");
+  CHECK(engine.commit_edge_char(session, true));
+  std::string edgeFirst;
+  engine.get_commit(session, edgeFirst);
+  CHECK(edgeFirst == "我");
   engine.clear_composition(session);
+  type(engine, session, "women");
+  CHECK(engine.commit_edge_char(session, false));
+  std::string edgeLast;
+  engine.get_commit(session, edgeLast);
+  CHECK(edgeLast == "们");
+  engine.clear_composition(session);
+
+  engine.set_output_traditional(true);
+  type(engine, session, "women");
+  engine.select_candidate_on_current_page(session, 0);
+  std::string tradCommit;
+  engine.get_commit(session, tradCommit);
+  CHECK(tradCommit == "我們");
+  engine.set_output_traditional(false);
+  engine.clear_composition(session);
+
+  const struct { const char* schema; const char* code; } doubleCases[] = {
+      {"jianhuan_double_pinyin", "vs"},   {"jianhuan_double_xiaohe", "vs"},
+      {"jianhuan_double_ziranma", "vs"},  {"jianhuan_double_jiajia", "vs"},
+  };
+  for (const auto& doubleCase : doubleCases) {
+    if (!engine.select_schema(session, doubleCase.schema)) {
+      std::cerr << "select " << doubleCase.schema << " failed\n";
+      return 1;
+    }
+    type(engine, session, doubleCase.code);
+    if (!engine.get_context(session, context) || !has_candidate(context, "中")) {
+      std::cerr << "double " << doubleCase.schema << " " << doubleCase.code << " did not produce 中\n";
+      return 1;
+    }
+    engine.clear_composition(session);
+  }
 
   engine.destroy_session(session);
   engine.shutdown();

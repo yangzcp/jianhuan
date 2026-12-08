@@ -17,6 +17,13 @@ constexpr UINT kCmdFull = 5;
 constexpr UINT kCmdAbout = 6;
 constexpr UINT kCmdExit = 7;
 constexpr UINT kCmdAscii = 8;
+constexpr UINT kCmdXiaohe = 9;
+constexpr UINT kCmdZiranma = 10;
+constexpr UINT kCmdJiajia = 12;
+constexpr UINT kCmdClipPanel = 14;
+constexpr int kClipCopyBtn = 300;
+constexpr int kClipSearchId = 301;
+constexpr int kClipListId = 302;
 constexpr UINT kClipBase = 200;
 std::vector<std::wstring> g_clipboard;
 std::string UserDir() {
@@ -33,6 +40,88 @@ void OpenSettings() {
   const auto exe = std::filesystem::path(ExeDir()) / "jianhuan_settings.exe";
   ShellExecuteW(nullptr, L"open", exe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
+void CopyTextToClipboard(HWND hwnd, const std::wstring& entry) {
+  if (!OpenClipboard(hwnd)) return;
+  EmptyClipboard();
+  HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (entry.size() + 1) * sizeof(wchar_t));
+  if (mem) {
+    wchar_t* dest = static_cast<wchar_t*>(GlobalLock(mem));
+    wcscpy_s(dest, entry.size() + 1, entry.c_str());
+    GlobalUnlock(mem);
+    SetClipboardData(CF_UNICODETEXT, mem);
+  }
+  CloseClipboard();
+}
+HWND g_clip_panel = nullptr;
+HWND g_clip_list = nullptr;
+HWND g_clip_search = nullptr;
+std::vector<std::size_t> g_clip_view;
+void RefreshClipPanel() {
+  if (!g_clip_list) return;
+  wchar_t query[128] = {};
+  GetWindowTextW(g_clip_search, query, 128);
+  SendMessageW(g_clip_list, LB_RESETCONTENT, 0, 0);
+  g_clip_view.clear();
+  for (std::size_t i = 0; i < g_clipboard.size(); i++) {
+    if (query[0] && g_clipboard[i].find(query) == std::wstring::npos) continue;
+    g_clip_view.push_back(i);
+    SendMessageW(g_clip_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(g_clipboard[i].c_str()));
+  }
+}
+void CopyClipSelection(HWND hwnd) {
+  const int sel = static_cast<int>(SendMessageW(g_clip_list, LB_GETCURSEL, 0, 0));
+  if (sel < 0 || sel >= static_cast<int>(g_clip_view.size())) return;
+  CopyTextToClipboard(hwnd, g_clipboard[g_clip_view[sel]]);
+}
+LRESULT CALLBACK ClipPanelProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+  if (message == WM_COMMAND) {
+    if (LOWORD(wparam) == kClipSearchId && HIWORD(wparam) == EN_CHANGE) {
+      RefreshClipPanel();
+      return 0;
+    }
+    if (LOWORD(wparam) == kClipListId && HIWORD(wparam) == LBN_DBLCLK) {
+      CopyClipSelection(hwnd);
+      return 0;
+    }
+    if (LOWORD(wparam) == kClipCopyBtn) {
+      CopyClipSelection(hwnd);
+      return 0;
+    }
+  }
+  if (message == WM_CLOSE) {
+    ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  }
+  return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+void OpenClipPanel() {
+  if (!g_clip_panel) {
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = ClipPanelProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"JianhuanClipPanel";
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    RegisterClassW(&wc);
+    g_clip_panel = CreateWindowExW(0, wc.lpszClassName, L"简焕 剪贴板历史",
+                                   WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+                                   0, 0, 420, 360, nullptr, nullptr, wc.hInstance, nullptr);
+    HFONT font = CreateFontW(16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                             DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
+    g_clip_search = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", nullptr, WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                    10, 10, 380, 24, g_clip_panel, reinterpret_cast<HMENU>(kClipSearchId), wc.hInstance, nullptr);
+    g_clip_list = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", nullptr,
+                                  WS_CHILD | WS_VISIBLE | LBS_NOTIFY | WS_VSCROLL,
+                                  10, 40, 380, 240, g_clip_panel, reinterpret_cast<HMENU>(kClipListId), wc.hInstance, nullptr);
+    HWND copy = CreateWindowExW(0, L"BUTTON", L"复制选中", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                300, 288, 90, 26, g_clip_panel, reinterpret_cast<HMENU>(kClipCopyBtn), wc.hInstance, nullptr);
+    for (HWND ctl : {g_clip_search, g_clip_list, copy}) SendMessageW(ctl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  }
+  RefreshClipPanel();
+  ShowWindow(g_clip_panel, SW_SHOW);
+  SetForegroundWindow(g_clip_panel);
+}
 void ShowMenu(HWND hwnd) {
   jianhuan::Settings settings;
   jianhuan::load_settings(UserDir(), settings);
@@ -40,7 +129,10 @@ void ShowMenu(HWND hwnd) {
   AppendMenuW(menu, MF_STRING, kCmdSettings, L"个性化设置…");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING | (settings.schema_id == "jianhuan_pinyin" ? MF_CHECKED : 0), kCmdPinyin, L"全拼");
-  AppendMenuW(menu, MF_STRING | (settings.schema_id == "jianhuan_double_pinyin" ? MF_CHECKED : 0), kCmdDouble, L"双拼");
+  AppendMenuW(menu, MF_STRING | (settings.schema_id == "jianhuan_double_pinyin" ? MF_CHECKED : 0), kCmdDouble, L"双拼（微软）");
+  AppendMenuW(menu, MF_STRING | (settings.schema_id == "jianhuan_double_xiaohe" ? MF_CHECKED : 0), kCmdXiaohe, L"双拼（小鹤）");
+  AppendMenuW(menu, MF_STRING | (settings.schema_id == "jianhuan_double_ziranma" ? MF_CHECKED : 0), kCmdZiranma, L"双拼（自然码）");
+  AppendMenuW(menu, MF_STRING | (settings.schema_id == "jianhuan_double_jiajia" ? MF_CHECKED : 0), kCmdJiajia, L"双拼（拼音加加）");
   AppendMenuW(menu, MF_STRING | (settings.ascii_punct ? MF_CHECKED : 0), kCmdPunct, L"英文标点");
   AppendMenuW(menu, MF_STRING | (settings.full_shape ? MF_CHECKED : 0), kCmdFull, L"全角");
   AppendMenuW(menu, MF_STRING | (settings.ascii_mode ? MF_CHECKED : 0), kCmdAscii, L"英文模式");
@@ -54,6 +146,7 @@ void ShowMenu(HWND hwnd) {
     }
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(clip), L"剪贴板历史");
   }
+  AppendMenuW(menu, MF_STRING, kCmdClipPanel, L"剪贴板历史面板…");
   AppendMenuW(menu, MF_STRING, kCmdAbout, L"关于简焕");
   AppendMenuW(menu, MF_STRING, kCmdExit, L"退出托盘");
   POINT pt = {};
@@ -63,18 +156,11 @@ void ShowMenu(HWND hwnd) {
   DestroyMenu(menu);
   if (cmd == 0) return;
   if (cmd >= kClipBase && cmd < kClipBase + g_clipboard.size()) {
-    const std::wstring& entry = g_clipboard[cmd - kClipBase];
-    if (OpenClipboard(hwnd)) {
-      EmptyClipboard();
-      HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (entry.size() + 1) * sizeof(wchar_t));
-      if (mem) {
-        wchar_t* dest = static_cast<wchar_t*>(GlobalLock(mem));
-        wcscpy_s(dest, entry.size() + 1, entry.c_str());
-        GlobalUnlock(mem);
-        SetClipboardData(CF_UNICODETEXT, mem);
-      }
-      CloseClipboard();
-    }
+    CopyTextToClipboard(hwnd, g_clipboard[cmd - kClipBase]);
+    return;
+  }
+  if (cmd == kCmdClipPanel) {
+    OpenClipPanel();
     return;
   }
   if (cmd == kCmdSettings) {
@@ -91,10 +177,14 @@ void ShowMenu(HWND hwnd) {
   }
   if (cmd == kCmdPinyin) settings.schema_id = "jianhuan_pinyin";
   if (cmd == kCmdDouble) settings.schema_id = "jianhuan_double_pinyin";
+  if (cmd == kCmdXiaohe) settings.schema_id = "jianhuan_double_xiaohe";
+  if (cmd == kCmdZiranma) settings.schema_id = "jianhuan_double_ziranma";
+  if (cmd == kCmdJiajia) settings.schema_id = "jianhuan_double_jiajia";
   if (cmd == kCmdPunct) settings.ascii_punct = !settings.ascii_punct;
   if (cmd == kCmdFull) settings.full_shape = !settings.full_shape;
   if (cmd == kCmdAscii) settings.ascii_mode = !settings.ascii_mode;
   jianhuan::save_settings(UserDir(), settings);
+  PostMessageW(HWND_BROADCAST, RegisterWindowMessageW(L"JianhuanSettingsChanged"), 0, 0);
 }
 HHOOK g_hook = nullptr;
 UINT g_toggle_msg = 0;
@@ -152,6 +242,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) 
       }
       CloseClipboard();
     }
+    RefreshClipPanel();
     return 0;
   }
   if (message == WM_TIMER) {

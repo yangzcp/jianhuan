@@ -215,6 +215,7 @@ STDMETHODIMP JianhuanTextService::Activate(ITfThreadMgr* thread_mgr, TfClientId 
                                         HWND_MESSAGE, nullptr, twc.hInstance, this);
   }
   toggle_msg_ = RegisterWindowMessageW(L"JianhuanToggleAscii");
+  settings_msg_ = RegisterWindowMessageW(L"JianhuanSettingsChanged");
   if (!toggle_hwnd_) {
     WNDCLASSW gwc = {};
     gwc.lpfnWndProc = ToggleWndProc;
@@ -241,6 +242,8 @@ STDMETHODIMP JianhuanTextService::Activate(ITfThreadMgr* thread_mgr, TfClientId 
     keystroke->AdviseKeyEventSink(client_id_, this, TRUE);
     keystroke->Release();
   }
+  candidate_.SetClickHandler([this](int index) { OnCandidateClicked(index); });
+  candidate_.SetWheelHandler([this](bool backward) { OnCandidateWheel(backward); });
   return S_OK;
 }
 
@@ -281,6 +284,8 @@ STDMETHODIMP JianhuanTextService::Deactivate() {
     jianhuan::Engine::instance().destroy_session(session_);
     session_ = 0;
   }
+  candidate_.SetClickHandler(nullptr);
+  candidate_.SetWheelHandler(nullptr);
   candidate_.Hide();
   composing_ = false;
   return S_OK;
@@ -528,6 +533,30 @@ void JianhuanTextService::OnExternalToggle() {
   DebouncedToggle();
 }
 
+void JianhuanTextService::OnSettingsChanged() {
+  if (session_ == 0) return;
+  auto& engine = jianhuan::Engine::instance();
+  engine.reload_settings();
+  jianhuan::Settings settings;
+  jianhuan::load_settings(engine.user_data_dir(), settings);
+  engine.set_option(session_, "full_shape", settings.full_shape);
+  engine.set_option(session_, "ascii_punct", settings.ascii_punct);
+  const auto appIt = settings.app_ascii.find(app_exe_);
+  engine.set_option(session_, "ascii_mode",
+                    appIt != settings.app_ascii.end() ? appIt->second : settings.ascii_mode);
+  if (!engine.is_composing(session_)) {
+    engine.select_schema(session_, settings.schema_id);
+  }
+  RefreshLangBarText();
+  SyncInputIndicator();
+  if (engine.is_composing(session_)) {
+    jianhuan::Context c;
+    if (engine.get_context(session_, c) && have_last_rect_) {
+      ShowCandidates(c, last_rect_.left, last_rect_.bottom);
+    }
+  }
+}
+
 LRESULT CALLBACK JianhuanTextService::ToggleWndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
   if (message == WM_NCCREATE) {
     const auto* cs = reinterpret_cast<CREATESTRUCTW*>(lparam);
@@ -537,6 +566,10 @@ LRESULT CALLBACK JianhuanTextService::ToggleWndProc(HWND hwnd, UINT message, WPA
   auto* self = reinterpret_cast<JianhuanTextService*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   if (self && self->toggle_msg_ && message == self->toggle_msg_) {
     self->OnExternalToggle();
+    return 0;
+  }
+  if (self && self->settings_msg_ && message == self->settings_msg_) {
+    self->OnSettingsChanged();
     return 0;
   }
   return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -592,6 +625,7 @@ HRESULT JianhuanTextService::HandleKey(TfEditCookie cookie, ITfContext* context,
   if (!MapKey(wparam, keycode, mask)) return S_FALSE;
   if (keycode >= '1' && keycode <= '9') return HandleDigitKey(cookie, context, keycode, mask);
   if (keycode == 0x20) return HandleSpaceKey(cookie, context, keycode, mask);
+  if (keycode == '[' || keycode == ']') return HandleEdgeCharKey(cookie, context, keycode == '[');
   return HandleDefaultKey(cookie, context, keycode, mask);
 }
 
@@ -633,6 +667,14 @@ HRESULT JianhuanTextService::HandleSpaceKey(TfEditCookie cookie, ITfContext* con
     engine.process_key(session_, keycode, mask);
   }
   return FinishKey(cookie, context);
+}
+
+HRESULT JianhuanTextService::HandleEdgeCharKey(TfEditCookie cookie, ITfContext* context, bool first) {
+  auto& engine = jianhuan::Engine::instance();
+  if (engine.is_composing(session_) && engine.commit_edge_char(session_, first)) {
+    return FinishKey(cookie, context);
+  }
+  return RefreshComposition(cookie, context);
 }
 
 HRESULT JianhuanTextService::HandleDefaultKey(TfEditCookie cookie, ITfContext* context, int keycode, int mask) {
@@ -731,14 +773,63 @@ HRESULT JianhuanTextService::UpdateComposition(TfEditCookie cookie, ITfContext* 
 
 void JianhuanTextService::ShowCandidates(const jianhuan::Context& c, int x, int y) {
   std::vector<std::string> items;
+  std::vector<std::string> comments;
   items.reserve(c.candidates.size() + 1);
-  for (const auto& candidate : c.candidates) items.push_back(candidate.text);
+  comments.reserve(c.candidates.size() + 1);
+  for (const auto& candidate : c.candidates) {
+    items.push_back(candidate.text);
+    comments.push_back(candidate.comment);
+  }
   const std::string raw = jianhuan::Engine::instance().raw_input(session_);
   if (!raw.empty() &&
       std::find(items.begin(), items.end(), raw) == items.end()) {
     items.push_back(raw);
+    comments.push_back("");
   }
-  candidate_.Show(x, y, items, c.highlighted);
+  candidate_.Show(x, y, items, c.highlighted, c.page_no, c.is_last_page, comments);
+}
+
+void JianhuanTextService::OnCandidateClicked(int index) {
+  if (session_ == 0 || !composing_ || !thread_mgr_) return;
+  ITfDocumentMgr* doc = nullptr;
+  if (FAILED(thread_mgr_->GetFocus(&doc)) || !doc) return;
+  ITfContext* context = nullptr;
+  if (FAILED(doc->GetTop(&context)) || !context) {
+    doc->Release();
+    return;
+  }
+  auto* session = new (std::nothrow) JianhuanEditSession(this, context, index);
+  if (session) {
+    HRESULT hr = S_OK;
+    context->RequestEditSession(client_id_, session, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &hr);
+    session->Release();
+  }
+  context->Release();
+  doc->Release();
+}
+
+void JianhuanTextService::OnCandidateWheel(bool backward) {
+  if (session_ == 0 || !composing_) return;
+  auto& engine = jianhuan::Engine::instance();
+  engine.change_page(session_, backward);
+  jianhuan::Context c;
+  if (engine.get_context(session_, c) && have_last_rect_) {
+    ShowCandidates(c, last_rect_.left, last_rect_.bottom);
+  }
+}
+
+HRESULT JianhuanTextService::HandleMouseSelect(TfEditCookie cookie, ITfContext* context, int index) {
+  if (!context || session_ == 0) return E_FAIL;
+  auto& engine = jianhuan::Engine::instance();
+  jianhuan::Context c;
+  engine.get_context(session_, c);
+  const std::string raw = engine.raw_input(session_);
+  const int n = static_cast<int>(c.candidates.size());
+  if (!raw.empty() && index == n) return CommitAndFinish(cookie, context, raw, true);
+  if (index >= 0 && index < n) {
+    engine.select_candidate_on_current_page(session_, static_cast<std::size_t>(index));
+  }
+  return FinishKey(cookie, context);
 }
 
 HRESULT JianhuanTextService::CommitAndFinish(TfEditCookie cookie, ITfContext* context,

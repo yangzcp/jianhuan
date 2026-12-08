@@ -32,6 +32,8 @@ inline bool ShouldEatKeyPolicy(bool ascii_mode, bool composing, bool ascii_punct
     case VK_NEXT:
     case VK_OEM_PLUS:
     case VK_OEM_MINUS:
+    case VK_OEM_4:
+    case VK_OEM_6:
     case VK_ADD:
     case VK_SUBTRACT:
       return composing;

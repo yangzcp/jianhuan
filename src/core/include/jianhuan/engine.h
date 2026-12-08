@@ -30,6 +30,7 @@ class Engine {
   void shutdown();
   bool initialized() const;
   std::string user_data_dir() const;
+  void reload_settings();
 
   std::uint64_t create_session();
   void destroy_session(std::uint64_t session);
@@ -43,10 +44,12 @@ class Engine {
   std::string raw_input(std::uint64_t session);
 
   bool select_candidate_on_current_page(std::uint64_t session, std::size_t index);
+  bool commit_edge_char(std::uint64_t session, bool first);
   void set_navigate(bool value);
   bool change_page(std::uint64_t session, bool backward);
 
   void set_option(std::uint64_t session, const std::string& option, bool value);
+  void set_output_traditional(bool value);
   bool get_option(std::uint64_t session, const std::string& option);
   bool select_schema(std::uint64_t session, const std::string& schema_id);
   std::string current_schema(std::uint64_t session);
