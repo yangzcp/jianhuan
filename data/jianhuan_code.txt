@@ -51894,6 +51894,7 @@
 躺平	tangping
 逆袭	nixi
 硬核	yinghe
+中转站	zhongzhuanzhan
 床前明月光	chuangqianmingyueguang
 疑是地上霜	yishidishangshuang
 举头望明月	jutouwangmingyue

@@ -92,6 +92,7 @@ struct Engine::Impl {
   bool fuzzy = true;
   FuzzyFlags fuzzyFlags;
   char32_t last_char = 0;
+  bool navigate = false;
   std::unordered_map<char32_t, std::uint32_t> uni;
   std::unordered_map<std::uint64_t, std::uint32_t> bi;
   std::uint32_t vocab = 0;
@@ -388,7 +389,8 @@ void InjectMixedInput(Engine::Impl* impl, Context& context, const std::string& i
 double ComputeCandidateScore(Engine::Impl* impl, const std::string& text, bool native,
                              const std::string& input, const std::vector<std::string>& typoInjected,
                              const std::vector<std::string>& mixedInjected,
-                             const std::vector<std::string>& vmodeInjected) {
+                             const std::vector<std::string>& vmodeInjected,
+                             const std::string& fullPreview, bool allowPreview) {
   const auto fit = impl->freq.find(text);
   const double freq = fit != impl->freq.end() ? fit->second : 0.0;
   double score = std::log10(freq + 1.0);
@@ -434,6 +436,7 @@ double ComputeCandidateScore(Engine::Impl* impl, const std::string& text, bool n
   }
   if (ContainsString(mixedInjected, text)) score += kMixedBonus;
   if (ContainsString(vmodeInjected, text)) score += kVModeBonus;
+  if (allowPreview && !fullPreview.empty() && text == fullPreview) score += kExactWordBonus;
   if (impl->last_char != 0 && !text.empty()) {
     const std::u32string points = text_utils::DecodeUtf8(text);
     const auto bit = impl->bi.find((static_cast<std::uint64_t>(impl->last_char) << 32) | points[0]);
@@ -453,12 +456,13 @@ double ComputeCandidateScore(Engine::Impl* impl, const std::string& text, bool n
 void RankAndTruncate(Engine::Impl* impl, Context& context, int nativeCount, int nativeHighlighted,
                      const std::string& input, const std::vector<std::string>& typoInjected,
                      const std::vector<std::string>& mixedInjected,
-                     const std::vector<std::string>& vmodeInjected, std::vector<int>& orderOut) {
+                     const std::vector<std::string>& vmodeInjected,
+                     const std::string& fullPreview, bool allowPreview, bool preserveHighlight, std::vector<int>& orderOut) {
   const int total = static_cast<int>(context.candidates.size());
   std::vector<double> scores(total);
   for (int i = 0; i < total; ++i) {
     scores[i] = ComputeCandidateScore(impl, context.candidates[i].text, i < nativeCount, input,
-                                      typoInjected, mixedInjected, vmodeInjected);
+                                      typoInjected, mixedInjected, vmodeInjected, fullPreview, allowPreview);
   }
   std::vector<int> order(total);
   for (int i = 0; i < total; ++i) order[i] = i;
@@ -473,10 +477,12 @@ void RankAndTruncate(Engine::Impl* impl, Context& context, int nativeCount, int 
     order.resize(page);
   }
   int displayedHighlight = 0;
-  for (int pos = 0; pos < static_cast<int>(order.size()); ++pos) {
-    if (order[pos] == nativeHighlighted) {
-      displayedHighlight = pos;
-      break;
+  if (preserveHighlight) {
+    for (int pos = 0; pos < static_cast<int>(order.size()); ++pos) {
+      if (order[pos] == nativeHighlighted) {
+        displayedHighlight = pos;
+        break;
+      }
     }
   }
   context.highlighted = displayedHighlight;
@@ -635,8 +641,15 @@ bool Engine::get_context(std::uint64_t session, Context& context) {
   }
   const int nativeCount = static_cast<int>(context.candidates.size());
   const int nativeHighlighted = context.highlighted;
+  const bool preserveHighlight = impl_->navigate;
+  impl_->navigate = false;
+  std::string fullPreview;
+  if (RIME_STRUCT_HAS_MEMBER(ctx, ctx.commit_text_preview) && ctx.commit_text_preview) {
+    fullPreview = ctx.commit_text_preview;
+  }
   const char* raw = impl_->api->get_input(static_cast<RimeSessionId>(session));
   const std::string input = raw ? raw : "";
+  const bool allowPreview = false;
   std::vector<std::string> injected;
   std::vector<std::string> typoInjected;
   std::vector<std::string> mixedInjected;
@@ -653,7 +666,7 @@ bool Engine::get_context(std::uint64_t session, Context& context) {
     }
   }
   std::vector<int> order;
-  RankAndTruncate(impl_, context, nativeCount, nativeHighlighted, input, typoInjected, mixedInjected, vmodeInjected, order);
+  RankAndTruncate(impl_, context, nativeCount, nativeHighlighted, input, typoInjected, mixedInjected, vmodeInjected, fullPreview, allowPreview, preserveHighlight, order);
   auto& rank = impl_->rank[session];
   rank.perm = std::move(order);
   rank.rime_count = nativeCount;
@@ -730,6 +743,10 @@ bool Engine::select_candidate_on_current_page(std::uint64_t session, std::size_t
   }
   return ok;
 }
+void Engine::set_navigate(bool value) {
+  if (impl_) impl_->navigate = value;
+}
+
 bool Engine::change_page(std::uint64_t session, bool backward) {
   if (!initialized() || session == 0) return false;
   std::lock_guard<std::mutex> lock(impl_->mutex);

@@ -636,6 +636,9 @@ HRESULT JianhuanTextService::HandleSpaceKey(TfEditCookie cookie, ITfContext* con
 }
 
 HRESULT JianhuanTextService::HandleDefaultKey(TfEditCookie cookie, ITfContext* context, int keycode, int mask) {
+  if (keycode >= 0xff51 && keycode <= 0xff54) {
+    jianhuan::Engine::instance().set_navigate(true);
+  }
   jianhuan::Engine::instance().process_key(session_, keycode, mask);
   return FinishKey(cookie, context);
 }

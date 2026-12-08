@@ -43,6 +43,7 @@ class Engine {
   std::string raw_input(std::uint64_t session);
 
   bool select_candidate_on_current_page(std::uint64_t session, std::size_t index);
+  void set_navigate(bool value);
   bool change_page(std::uint64_t session, bool backward);
 
   void set_option(std::uint64_t session, const std::string& option, bool value);
