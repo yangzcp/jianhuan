@@ -243,6 +243,15 @@ int main(int argc, char** argv) {
   }
   engine.clear_composition(session);
 
+  type(engine, session, "xuqi");
+  if (!engine.get_context(session, context) || !has_candidate(context, "续期")) {
+    std::cerr << "colloquial word xuqi did not produce 续期\n";
+    engine.destroy_session(session);
+    engine.shutdown();
+    return 1;
+  }
+  engine.clear_composition(session);
+
   type(engine, session, "women");
   jianhuan::Context kank_ctx;
   engine.get_context(session, kank_ctx);

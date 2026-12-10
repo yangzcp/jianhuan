@@ -4337,7 +4337,7 @@ dachi	大吃
 dachu	打出
 dasha	大厦
 dashan	大山
-dashang	打上
+dashang	打赏
 dashe	大蛇
 dashen	大婶
 dasheng	大声
@@ -4389,7 +4389,7 @@ daai	大碍
 daan	答案
 dae	大额
 daer	大二
-daiban	代办
+daiban	待办
 daibiao	代表
 daibing	带兵
 daibu	逮捕
@@ -19361,7 +19361,7 @@ shihui	实惠
 shijuan	试卷
 shijue	视觉
 shiji	实际
-shijia	试驾
+shijia	事假
 shijian	时间
 shijiao	视角
 shijiang	是将
@@ -39151,6 +39151,19 @@ woganjuehenshufu	我感觉很舒服
 mingtianhuigenghao	明天会更好
 dajiayiqijiayou	大家一起加油
 xiexienidebangzhu	谢谢你的帮助
+xuqi	续期
+zidongxufei	自动续费
+quxiaodingyue	取消订阅
+chuxuka	储蓄卡
+chedai	车贷
+baimingdan	白名单
+lahei	拉黑
+miandarao	免打扰
+danmu	弹幕
+manjian	满减
+pindan	拼单
+shaidan	晒单
+zhuiping	追评
 chuangqianmingyueguang	床前明月光
 yishidishangshuang	疑是地上霜
 jutouwangmingyue	举头望明月
