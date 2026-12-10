@@ -63,6 +63,9 @@ int main(int argc, char** argv) {
   CHECK(ShouldEatKeyPolicy(false, false, false, VK_F6, false, false, false, 0) == pass);
   CHECK(ShouldEatKeyPolicy(false, true, false, VK_F6, false, false, false, 0) == pass);
   CHECK(ShouldEatKeyPolicy(false, false, false, VK_INSERT, false, false, false, 0) == pass);
+  CHECK(ShouldEatKeyPolicy(false, false, false, 'A', false, false, false, 'a', true) == pass);
+  CHECK(ShouldEatKeyPolicy(false, true, false, 'A', false, false, false, 'a', true) == pass);
+  CHECK(ShouldEatKeyPolicy(false, true, false, '3', false, false, false, '3', true) == pass);
   std::cerr << "key policy ok\n";
 
   if (argc < 2) {

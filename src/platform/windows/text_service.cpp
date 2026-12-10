@@ -311,7 +311,8 @@ bool JianhuanTextService::ShouldEatKey(WPARAM wparam) const {
       (GetKeyState(VK_CONTROL) & 0x8000) != 0,
       (GetKeyState(VK_MENU) & 0x8000) != 0,
       (GetKeyState(VK_LWIN) & 0x8000) != 0 || (GetKeyState(VK_RWIN) & 0x8000) != 0,
-      keycode);
+      keycode,
+      (GetKeyState(VK_SHIFT) & 0x8000) != 0);
 }
 
 bool JianhuanTextService::IsPasswordField(ITfContext* context) {

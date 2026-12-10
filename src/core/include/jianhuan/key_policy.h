@@ -7,13 +7,17 @@ namespace jianhuan {
 
 /** Decide whether the IME consumes a keystroke (vs passing it to the app). */
 inline bool ShouldEatKeyPolicy(bool ascii_mode, bool composing, bool ascii_punct,
-                               UINT vk, bool ctrl, bool alt, bool win, int keycode) {
+                               UINT vk, bool ctrl, bool alt, bool win, int keycode,
+                               bool shift = false) {
   if (ascii_mode) return false;
   if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_CAPITAL ||
       vk == VK_LWIN || vk == VK_RWIN || vk == VK_APPS) {
     return false;
   }
   if (ctrl || alt || win) return false;
+  // Held Shift + key passes through so the app yields uppercase letters / symbols
+  // (industry temporary-English behavior); a lone Shift tap still toggles mode.
+  if (shift) return false;
   if (keycode >= '0' && keycode <= '9') return composing;
   switch (vk) {
     case VK_BACK:
