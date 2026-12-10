@@ -252,6 +252,24 @@ int main(int argc, char** argv) {
   }
   engine.clear_composition(session);
 
+  type(engine, session, "nvqi");
+  engine.get_context(session, context);
+  engine.select_candidate_on_current_page(session, 0);
+  std::string segCommit;
+  engine.get_commit(session, segCommit);
+  engine.get_context(session, context);
+  engine.select_candidate_on_current_page(session, 0);
+  engine.get_commit(session, segCommit);
+  engine.clear_composition(session);
+  type(engine, session, "nvqi");
+  if (!engine.get_context(session, context) || !has_candidate(context, "女其")) {
+    std::cerr << "char-by-char composition did not learn 女其\n";
+    engine.destroy_session(session);
+    engine.shutdown();
+    return 1;
+  }
+  engine.clear_composition(session);
+
   type(engine, session, "women");
   jianhuan::Context kank_ctx;
   engine.get_context(session, kank_ctx);

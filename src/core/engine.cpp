@@ -25,6 +25,7 @@
 namespace jianhuan {
 namespace {
 constexpr double kUserFreqWeight = 2.0;
+constexpr double kUserPhraseBonus = 14.0;
 constexpr std::int64_t kUserFreqHalfLifeSec = 30 * 24 * 3600;
 constexpr double kNativeBonus = 0.25;
 constexpr double kEmojiBonus = 5.0;
@@ -77,6 +78,8 @@ struct Engine::Impl {
     std::vector<std::string> injected;
     std::vector<std::string> mixed_injected;
     std::string pending_commit;
+    std::string composed_text;
+    std::string composed_code;
   };
   struct UserFreqEntry {
     double weight = 0;
@@ -92,6 +95,8 @@ struct Engine::Impl {
   std::unordered_map<std::string, double> freq;
   std::unordered_map<std::string, UserFreqEntry> user_freq;
   std::string user_freq_path;
+  std::unordered_map<std::string, std::vector<std::string>> user_phrases;
+  std::string user_phrases_path;
   std::unordered_map<std::string, std::string> code;
   std::unordered_map<std::string, std::string> revcode;
   std::unordered_set<std::string> syllables;
@@ -264,6 +269,29 @@ void RecordUserFreq(Engine::Impl* impl, const std::string& text) {
   entry.epoch = now;
   std::ofstream file(impl->user_freq_path, std::ios::app);
   if (file.is_open()) file << text << "\t" << entry.weight << "\t" << entry.epoch << "\n";
+}
+void LoadUserPhrases(Engine::Impl* impl, const std::string& path) {
+  impl->user_phrases_path = path;
+  std::ifstream file(path);
+  if (!file.is_open()) return;
+  std::string line;
+  while (std::getline(file, line)) {
+    const auto tab = line.find('\t');
+    if (tab == std::string::npos) continue;
+    const std::string code = line.substr(0, tab);
+    const std::string text = line.substr(tab + 1);
+    if (code.empty() || text.empty()) continue;
+    auto& bucket = impl->user_phrases[code];
+    if (!ContainsString(bucket, text)) bucket.push_back(text);
+  }
+}
+void RecordUserPhrase(Engine::Impl* impl, const std::string& code, const std::string& text) {
+  if (code.empty() || text.empty() || impl->user_phrases_path.empty()) return;
+  auto& bucket = impl->user_phrases[code];
+  if (ContainsString(bucket, text)) return;
+  bucket.push_back(text);
+  std::ofstream file(impl->user_phrases_path, std::ios::app);
+  if (file.is_open()) file << code << "\t" << text << "\n";
 }
 void LoadLm(Engine::Impl* impl, const std::string& path) {
   std::ifstream file(path);
@@ -465,6 +493,7 @@ double ComputeCandidateScore(Engine::Impl* impl, const std::string& text, bool n
                              const std::string& input, const std::vector<std::string>& typoInjected,
                              const std::vector<std::string>& mixedInjected,
                              const std::vector<std::string>& vmodeInjected,
+                             const std::vector<std::string>& learnedInjected,
                              const std::string& fullPreview, bool allowPreview) {
   const auto fit = impl->freq.find(text);
   const double freq = fit != impl->freq.end() ? fit->second : 0.0;
@@ -526,6 +555,7 @@ double ComputeCandidateScore(Engine::Impl* impl, const std::string& text, bool n
   }
   if (ContainsString(mixedInjected, text)) score += kMixedBonus;
   if (ContainsString(vmodeInjected, text)) score += kVModeBonus;
+  if (ContainsString(learnedInjected, text)) score += kUserPhraseBonus;
   if (impl->last_char != 0 && !text.empty()) {
     const auto bit = impl->bi.find((static_cast<std::uint64_t>(impl->last_char) << 32) | points[0]);
     const auto uit = impl->uni.find(impl->last_char);
@@ -545,12 +575,13 @@ void RankAndTruncate(Engine::Impl* impl, Context& context, int nativeCount, int 
                      const std::string& input, const std::vector<std::string>& typoInjected,
                      const std::vector<std::string>& mixedInjected,
                      const std::vector<std::string>& vmodeInjected,
+                     const std::vector<std::string>& learnedInjected,
                      const std::string& fullPreview, bool allowPreview, bool preserveHighlight, std::vector<int>& orderOut) {
   const int total = static_cast<int>(context.candidates.size());
   std::vector<double> scores(total);
   for (int i = 0; i < total; ++i) {
     scores[i] = ComputeCandidateScore(impl, context.candidates[i].text, i < nativeCount, input,
-                                      typoInjected, mixedInjected, vmodeInjected, fullPreview, allowPreview);
+                                      typoInjected, mixedInjected, vmodeInjected, learnedInjected, fullPreview, allowPreview);
   }
   std::vector<int> order(total);
   for (int i = 0; i < total; ++i) order[i] = i;
@@ -710,6 +741,7 @@ bool Engine::initialize(const std::string& shared_data_dir, const std::string& u
   if (load_settings(user_data_dir, prefs)) ApplyPrefs(impl_, prefs);
   LoadLm(impl_, (shared / "jianhuan_lm.txt").string());
   LoadUserFreq(impl_, (std::filesystem::path(user_data_dir) / "jianhuan_user_freq.txt").string());
+  LoadUserPhrases(impl_, (std::filesystem::path(user_data_dir) / "jianhuan_user_phrases.txt").string());
   RimeApi* api = rime_get_api();
   if (!api) return false;
   RimeTraits traits = {};
@@ -779,25 +811,37 @@ void Engine::clear_composition(std::uint64_t session) {
   if (!initialized() || session == 0) return;
   std::lock_guard<std::mutex> lock(impl_->mutex);
   impl_->rank[session].pending_commit.clear();
+  impl_->rank[session].composed_text.clear();
+  impl_->rank[session].composed_code.clear();
   impl_->api->clear_composition(static_cast<RimeSessionId>(session));
 }
 bool Engine::get_commit(std::uint64_t session, std::string& text) {
   text.clear();
   if (!initialized() || session == 0) return false;
   std::lock_guard<std::mutex> lock(impl_->mutex);
-  auto& pending = impl_->rank[session].pending_commit;
+  auto& rank = impl_->rank[session];
+  auto& pending = rank.pending_commit;
   if (!pending.empty()) {
     text = pending;
     pending.clear();
-    RecordUserFreq(impl_, text);
-    text = ToTraditional(impl_, text);
-    return true;
+  } else {
+    RimeCommit commit = {};
+    RIME_STRUCT_INIT(RimeCommit, commit);
+    if (!impl_->api->get_commit(static_cast<RimeSessionId>(session), &commit)) return false;
+    if (commit.text) text = commit.text;
+    impl_->api->free_commit(&commit);
   }
-  RimeCommit commit = {};
-  RIME_STRUCT_INIT(RimeCommit, commit);
-  if (!impl_->api->get_commit(static_cast<RimeSessionId>(session), &commit)) return false;
-  if (commit.text) text = commit.text;
-  impl_->api->free_commit(&commit);
+  if (!rank.composed_text.empty()) {
+    const char* raw = impl_->api->get_input(static_cast<RimeSessionId>(session));
+    const std::string cur = raw ? raw : "";
+    if (cur.empty()) {
+      const std::string combined = rank.composed_text + text;
+      RecordUserPhrase(impl_, rank.composed_code, combined);
+      RecordUserFreq(impl_, combined);
+      rank.composed_text.clear();
+      rank.composed_code.clear();
+    }
+  }
   RecordUserFreq(impl_, text);
   text = ToTraditional(impl_, text);
   return true;
@@ -837,6 +881,17 @@ bool Engine::get_context(std::uint64_t session, Context& context) {
   InjectPredictions(impl_, context, input, injected, fullMatch);
   InjectTypoCorrections(impl_, context, input, fullMatch, injected, typoInjected);
   InjectMixedInput(impl_, context, input, injected, mixedInjected);
+  std::vector<std::string> learnedInjected;
+  const auto upit = impl_->user_phrases.find(input);
+  if (upit != impl_->user_phrases.end()) {
+    for (const auto& text : upit->second) {
+      if (!ContainsText(context.candidates, text)) {
+        context.candidates.push_back({text, ""});
+        injected.push_back(text);
+        learnedInjected.push_back(text);
+      }
+    }
+  }
   std::vector<std::string> vmodeInjected;
   for (const auto& text : text_utils::BuildVModeCandidates(input)) {
     if (!ContainsText(context.candidates, text)) {
@@ -858,7 +913,7 @@ bool Engine::get_context(std::uint64_t session, Context& context) {
     }
   }
   std::vector<int> order;
-  RankAndTruncate(impl_, context, nativeCount, nativeHighlighted, input, typoInjected, mixedInjected, vmodeInjected, fullPreview, allowPreview, preserveHighlight, order);
+  RankAndTruncate(impl_, context, nativeCount, nativeHighlighted, input, typoInjected, mixedInjected, vmodeInjected, learnedInjected, fullPreview, allowPreview, preserveHighlight, order);
   auto& rank = impl_->rank[session];
   rank.perm = std::move(order);
   rank.rime_count = nativeCount;
@@ -927,7 +982,10 @@ bool Engine::select_candidate_on_current_page(std::uint64_t session, std::size_t
         impl_->api->free_status(&status);
       }
       if (composing) {
-        impl_->rank[session].pending_commit = selected;
+        auto& r = impl_->rank[session];
+        if (r.composed_code.empty()) r.composed_code = prior;
+        r.composed_text += selected;
+        r.pending_commit = selected;
         impl_->api->clear_composition(static_cast<RimeSessionId>(session));
       }
       for (char c : prior.substr(cit->second.size())) {
