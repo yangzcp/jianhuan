@@ -270,6 +270,26 @@ int main(int argc, char** argv) {
   }
   engine.clear_composition(session);
 
+  type(engine, session, "henb");
+  engine.get_context(session, context);
+  std::size_t henIndex = 0;
+  for (std::size_t i = 0; i < context.candidates.size(); i++) {
+    if (context.candidates[i].text == "很") { henIndex = i; break; }
+  }
+  engine.select_candidate_on_current_page(session, henIndex);
+  engine.get_context(session, context);
+  if (context.preedit.rfind("很", 0) != 0 || context.candidates.empty()) {
+    std::cerr << "segment remainder lost after selecting 很 from henb\n";
+    engine.destroy_session(session);
+    engine.shutdown();
+    return 1;
+  }
+  engine.select_candidate_on_current_page(session, 0);
+  std::string henCommit;
+  engine.get_commit(session, henCommit);
+  CHECK(henCommit == "很不");
+  engine.clear_composition(session);
+
   type(engine, session, "women");
   jianhuan::Context kank_ctx;
   engine.get_context(session, kank_ctx);

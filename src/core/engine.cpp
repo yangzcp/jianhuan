@@ -948,6 +948,7 @@ bool Engine::select_candidate_on_current_page(std::uint64_t session, std::size_t
   const auto& rank = impl_->rank[session];
   std::string selected;
   bool ok = false;
+  bool segmented = false;
   if (rank.perm.empty()) {
     ok = impl_->api->select_candidate_on_current_page(static_cast<RimeSessionId>(session), index) != False;
   } else {
@@ -966,13 +967,26 @@ bool Engine::select_candidate_on_current_page(std::uint64_t session, std::size_t
       const int j = merged - rank.rime_count;
       if (j >= 0 && j < static_cast<int>(rank.injected.size())) {
         selected = rank.injected[j];
-        impl_->rank[session].pending_commit = selected;
-        impl_->api->clear_composition(static_cast<RimeSessionId>(session));
+        const auto icit = impl_->code.find(selected);
+        if (icit != impl_->code.end() && prior.size() > icit->second.size() &&
+            prior.compare(0, icit->second.size(), icit->second) == 0) {
+          auto& r = impl_->rank[session];
+          if (r.composed_code.empty()) r.composed_code = prior;
+          r.composed_text += selected;
+          impl_->api->clear_composition(static_cast<RimeSessionId>(session));
+          for (char c : prior.substr(icit->second.size())) {
+            impl_->api->process_key(static_cast<RimeSessionId>(session), static_cast<unsigned char>(c), 0);
+          }
+          segmented = true;
+        } else {
+          impl_->rank[session].pending_commit = selected;
+          impl_->api->clear_composition(static_cast<RimeSessionId>(session));
+        }
         ok = true;
       }
     }
   }
-  if (ok && !selected.empty()) {
+  if (ok && !selected.empty() && !segmented) {
     const auto cit = impl_->code.find(selected);
     if (cit != impl_->code.end() && prior.size() > cit->second.size() &&
         prior.compare(0, cit->second.size(), cit->second) == 0) {
