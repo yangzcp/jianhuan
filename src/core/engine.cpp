@@ -831,19 +831,20 @@ bool Engine::get_commit(std::uint64_t session, std::string& text) {
     if (commit.text) text = commit.text;
     impl_->api->free_commit(&commit);
   }
-  if (!rank.composed_text.empty()) {
-    const char* raw = impl_->api->get_input(static_cast<RimeSessionId>(session));
-    const std::string cur = raw ? raw : "";
-    if (cur.empty()) {
-      const std::string combined = rank.composed_text + text;
-      RecordUserPhrase(impl_, rank.composed_code, combined);
-      RecordUserFreq(impl_, combined);
-      rank.composed_text.clear();
-      rank.composed_code.clear();
-    }
+  const char* raw = impl_->api->get_input(static_cast<RimeSessionId>(session));
+  const std::string cur = raw ? raw : "";
+  if (!cur.empty()) {
+    rank.composed_text += text;
+    return false;
   }
-  RecordUserFreq(impl_, text);
-  text = ToTraditional(impl_, text);
+  const std::string combined = rank.composed_text + text;
+  if (!rank.composed_text.empty()) {
+    RecordUserPhrase(impl_, rank.composed_code, combined);
+  }
+  rank.composed_text.clear();
+  rank.composed_code.clear();
+  RecordUserFreq(impl_, combined);
+  text = ToTraditional(impl_, combined);
   return true;
 }
 bool Engine::get_context(std::uint64_t session, Context& context) {
@@ -854,6 +855,7 @@ bool Engine::get_context(std::uint64_t session, Context& context) {
   RIME_STRUCT_INIT(RimeContext, ctx);
   if (!impl_->api->get_context(static_cast<RimeSessionId>(session), &ctx)) return false;
   if (ctx.composition.preedit) context.preedit = ctx.composition.preedit;
+  context.preedit = impl_->rank[session].composed_text + context.preedit;
   context.page_no = ctx.menu.page_no;
   context.page_size = ctx.menu.page_size;
   context.is_last_page = ctx.menu.is_last_page != False;
@@ -985,11 +987,10 @@ bool Engine::select_candidate_on_current_page(std::uint64_t session, std::size_t
         auto& r = impl_->rank[session];
         if (r.composed_code.empty()) r.composed_code = prior;
         r.composed_text += selected;
-        r.pending_commit = selected;
         impl_->api->clear_composition(static_cast<RimeSessionId>(session));
-      }
-      for (char c : prior.substr(cit->second.size())) {
-        impl_->api->process_key(static_cast<RimeSessionId>(session), static_cast<unsigned char>(c), 0);
+        for (char c : prior.substr(cit->second.size())) {
+          impl_->api->process_key(static_cast<RimeSessionId>(session), static_cast<unsigned char>(c), 0);
+        }
       }
     }
   }
