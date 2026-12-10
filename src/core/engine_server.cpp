@@ -1,5 +1,7 @@
 #include <windows.h>
 
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -38,8 +40,7 @@ std::string HandleRequest(const std::string& line) {
   auto& engine = Engine::instance();
   const std::uint64_t session = f.size() > 1 ? std::stoull(f[1]) : 0;
   if (cmd == "init") {
-    if (f.size() < 4) return "0";
-    return BoolField(engine.initialize(f[2], f[3]));
+    return BoolField(engine.initialized());
   }
   if (cmd == "create") return "1\t" + std::to_string(engine.create_session());
   if (cmd == "destroy") {
@@ -133,6 +134,25 @@ void ServeClient(HANDLE pipe) {
 int wmain() {
   HANDLE mutex = CreateMutexW(nullptr, TRUE, L"JianhuanEngineServerSingleInstance");
   if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+  // The server owns one canonical engine state for the whole user; client-supplied
+  // directories are ignored so a test client cannot poison live sessions.
+  wchar_t exe[MAX_PATH] = {};
+  GetModuleFileNameW(nullptr, exe, MAX_PATH);
+  const std::filesystem::path exe_dir = std::filesystem::path(exe).parent_path();
+  std::filesystem::path data_dir = exe_dir / "data";
+  std::ifstream pointer(exe_dir / "active_data.txt");
+  if (pointer.is_open()) {
+    std::string name;
+    std::getline(pointer, name);
+    if (!name.empty()) data_dir = exe_dir / name;
+  }
+  wchar_t appdata[MAX_PATH] = {};
+  GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
+  const std::string user_dir = (std::filesystem::path(appdata) / "Jianhuan").string();
+  if (!std::filesystem::exists(data_dir)) {
+    data_dir = exe_dir.parent_path() / "data";
+  }
+  if (!jianhuan::Engine::instance().initialize(data_dir.string(), user_dir)) return 1;
   for (;;) {
     HANDLE pipe = CreateNamedPipeW(jianhuan::engine_protocol::kPipeName,
                                    PIPE_ACCESS_DUPLEX,

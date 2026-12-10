@@ -1,6 +1,5 @@
 #include "jianhuan/engine.h"
 
-#include <filesystem>
 #include <iostream>
 #include <string>
 
@@ -29,13 +28,9 @@ int main(int argc, char** argv) {
     std::cerr << "usage: jianhuan_ipc_test <shared_data_dir>\n";
     return 1;
   }
-  const std::string user_dir =
-      (std::filesystem::temp_directory_path() / "jianhuan_ipc_test_user").string();
-  std::error_code ec;
-  std::filesystem::remove_all(user_dir, ec);
-
+  // The shared server owns the canonical user dir; never delete it here.
   auto& engine = jianhuan::Engine::instance();
-  CHECK(engine.initialize(argv[1], user_dir));
+  CHECK(engine.initialize(argv[1], ""));
   const std::uint64_t session = engine.create_session();
   CHECK(session != 0);
   CHECK(engine.select_schema(session, "jianhuan_pinyin"));

@@ -15,6 +15,7 @@ if "%ARCH%"=="x64" (
   echo Unsupported arch: %ARCH%
   exit /b 1
 )
+taskkill /IM jianhuan_server.exe /F >nul 2>&1
 %CMAKE_EXE% -S "%~dp0.." -B "%BUILD%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM=%NINJA_EXE% -DJIANHUAN_DEPS_PREFIX="%DEPS%" -DJIANHUAN_BUILD_WINDOWS_TSF=ON
 if errorlevel 1 exit /b 1
 %CMAKE_EXE% --build "%BUILD%" --target jianhuan_console jianhuan_core_test jianhuan_bench jianhuan_tsf jianhuan_register jianhuan_settings jianhuan_tray jianhuan_password_test jianhuan_text_utils_test jianhuan_server jianhuan_ipc_test
