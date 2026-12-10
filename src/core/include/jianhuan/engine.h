@@ -61,6 +61,8 @@ class Engine {
   ~Engine();
   Engine(const Engine&) = delete;
   Engine& operator=(const Engine&) = delete;
+  bool Connect();
+  std::vector<std::string> Request(const std::vector<std::string>& fields);
 
   Impl* impl_ = nullptr;
 };

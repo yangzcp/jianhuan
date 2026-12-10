@@ -9,7 +9,7 @@ add_library(jianhuan_tsf SHARED
   langbar.cpp
   jianhuan_tsf.def
 )
-target_link_libraries(jianhuan_tsf PRIVATE jianhuan_core ole32 oleaut32 user32 gdi32 uuid advapi32 gdiplus)
+target_link_libraries(jianhuan_tsf PRIVATE jianhuan_core_client ole32 oleaut32 user32 gdi32 uuid advapi32 gdiplus)
 target_include_directories(jianhuan_tsf PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(jianhuan_tsf PRIVATE UNICODE _UNICODE)
 if(MSVC)

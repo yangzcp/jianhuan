@@ -53,6 +53,25 @@ if(WIN32)
 endif()
 target_compile_definitions(jianhuan_core PRIVATE JIANHUAN_VERSION="${PROJECT_VERSION}")
 
+add_library(jianhuan_core_client STATIC
+  src/core/engine_client.cpp
+  src/core/settings.cpp
+)
+target_include_directories(jianhuan_core_client PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/core/include"
+)
+if(MSVC)
+  target_compile_options(jianhuan_core_client PRIVATE /utf-8)
+endif()
+
+if(WIN32)
+  add_executable(jianhuan_server src/core/engine_server.cpp)
+  target_link_libraries(jianhuan_server PRIVATE jianhuan_core)
+  if(MSVC)
+    target_compile_options(jianhuan_server PRIVATE /utf-8)
+  endif()
+endif()
+
 if(JIANHUAN_BUILD_CONSOLE)
   add_executable(jianhuan_console tools/console_demo.cpp)
   target_link_libraries(jianhuan_console PRIVATE jianhuan_core)
@@ -83,6 +102,13 @@ if(JIANHUAN_BUILD_TESTS)
     target_compile_options(jianhuan_text_utils_test PRIVATE /utf-8)
   endif()
   add_test(NAME jianhuan_text_utils_test COMMAND jianhuan_text_utils_test)
+  if(WIN32)
+    add_executable(jianhuan_ipc_test tests/ipc_test.cpp)
+    target_link_libraries(jianhuan_ipc_test PRIVATE jianhuan_core_client)
+    if(MSVC)
+      target_compile_options(jianhuan_ipc_test PRIVATE /utf-8)
+    endif()
+  endif()
 endif()
 
 if(JIANHUAN_BUILD_WINDOWS_TSF AND WIN32)

@@ -412,6 +412,24 @@ int wmain(int argc, wchar_t** argv) {
     fs::copy_file(staging / "jianhuan.ico", target / "jianhuan.ico",
                   fs::copy_options::overwrite_existing, ec);
   }
+  {
+    // Stop the old out-of-process engine so running apps reconnect to the new
+    // server on their next keystroke (no application restart required).
+    STARTUPINFOW si = {};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    wchar_t killcmd[] = L"taskkill /IM jianhuan_server.exe /F";
+    if (CreateProcessW(nullptr, killcmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                       nullptr, &si, &pi)) {
+      WaitForSingleObject(pi.hProcess, 3000);
+      CloseHandle(pi.hThread);
+      CloseHandle(pi.hProcess);
+    }
+  }
+  if (fs::exists(staging / "jianhuan_server.exe")) {
+    fs::copy_file(staging / "jianhuan_server.exe", target / "jianhuan_server.exe",
+                  fs::copy_options::overwrite_existing, ec);
+  }
 
   std::wstring args = L"/register /DLL64=\"" + dll64.wstring() + L"\"";
   if (has32) {

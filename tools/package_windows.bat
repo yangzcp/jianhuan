@@ -5,6 +5,7 @@ set DIST=%~dp0..\dist\jianhuan
 if exist "%DIST%" rmdir /s /q "%DIST%"
 mkdir "%DIST%"
 copy /y "%~dp0..\build\src\platform\windows\jianhuan_tsf.dll" "%DIST%\"
+copy /y "%~dp0..\build\jianhuan_server.exe" "%DIST%\"
 copy /y "%~dp0..\build\src\platform\windows\jianhuan_register.exe" "%DIST%\"
 if exist "%~dp0..\build\src\platform\windows\jianhuan_settings.exe" copy /y "%~dp0..\build\src\platform\windows\jianhuan_settings.exe" "%DIST%\"
 if exist "%~dp0..\build\src\platform\windows\jianhuan_tray.exe" copy /y "%~dp0..\build\src\platform\windows\jianhuan_tray.exe" "%DIST%\"
