@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "jianhuan/engine.h"
@@ -14,6 +15,8 @@ struct Engine::Impl {
   HANDLE pipe = INVALID_HANDLE_VALUE;
   std::mutex mutex;
   std::string user_dir;
+  std::unordered_map<std::uint64_t, std::uint64_t> sessions;
+  std::uint64_t next_local = 1;
 };
 
 namespace {
@@ -42,6 +45,20 @@ bool WriteLine(HANDLE pipe, const std::string& line) {
   const std::string out = line + "\n";
   DWORD written = 0;
   return WriteFile(pipe, out.data(), static_cast<DWORD>(out.size()), &written, nullptr) != FALSE;
+}
+
+std::uint64_t EnsureServerSession(Engine::Impl* impl, std::uint64_t local) {
+  if (local == 0) return 0;
+  const auto it = impl->sessions.find(local);
+  if (it != impl->sessions.end()) return it->second;
+  if (!WriteLine(impl->pipe, "create\t0")) return 0;
+  std::string line;
+  if (!ReadLine(impl->pipe, line)) return 0;
+  const auto f = engine_protocol::SplitFields(line);
+  if (f.size() < 2 || f[0] != "1") return 0;
+  const std::uint64_t server = std::stoull(f[1]);
+  impl->sessions[local] = server;
+  return server;
 }
 
 }  // namespace
@@ -74,6 +91,7 @@ bool Engine::Connect() {
                               OPEN_EXISTING, 0, nullptr);
     if (pipe != INVALID_HANDLE_VALUE) {
       impl_->pipe = pipe;
+      impl_->sessions.clear();
       return true;
     }
     if (attempt == 0) {
@@ -92,6 +110,7 @@ bool Engine::Connect() {
                            OPEN_EXISTING, 0, nullptr);
         if (pipe != INVALID_HANDLE_VALUE) {
           impl_->pipe = pipe;
+          impl_->sessions.clear();
           return true;
         }
       }
@@ -103,7 +122,15 @@ std::vector<std::string> Engine::Request(const std::vector<std::string>& fields)
   if (!impl_) impl_ = new Impl();
   std::lock_guard<std::mutex> lock(impl_->mutex);
   if (!Connect()) return {"0"};
-  if (!WriteLine(impl_->pipe, engine_protocol::JoinFields(fields))) {
+  auto f = fields;
+  const bool sessionOp = f.size() > 1 && f[0] != "init" && f[0] != "create" &&
+                         f[0] != "reload" && f[0] != "trad" && f[0] != "userdir";
+  if (sessionOp) {
+    const std::uint64_t server = EnsureServerSession(impl_, std::stoull(f[1]));
+    if (server == 0) return {"0"};
+    f[1] = std::to_string(server);
+  }
+  if (!WriteLine(impl_->pipe, engine_protocol::JoinFields(f))) {
     shutdown();
     return {"0"};
   }
@@ -122,10 +149,16 @@ bool Engine::initialize(const std::string& shared_data_dir, const std::string& u
 }
 std::uint64_t Engine::create_session() {
   const auto r = Request({"create", "0"});
-  return r.size() > 1 ? std::stoull(r[1]) : 0;
+  if (r.size() < 2 || r[0] != "1") return 0;
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  const std::uint64_t local = impl_->next_local++;
+  impl_->sessions[local] = std::stoull(r[1]);
+  return local;
 }
 void Engine::destroy_session(std::uint64_t session) {
   Request({"destroy", std::to_string(session)});
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->sessions.erase(session);
 }
 bool Engine::process_key(std::uint64_t session, int keycode, int mask) {
   const auto r = Request({"key", std::to_string(session), std::to_string(keycode), std::to_string(mask)});
